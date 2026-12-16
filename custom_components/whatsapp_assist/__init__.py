@@ -631,6 +631,7 @@ async def handle_message(hass: HomeAssistant, rt: Runtime, msg: dict) -> None:
                         person, (res["error"] or "")[:300], res["label"], res["agent"], res["tried"], res["actions"])
         hass.bus.async_fire(EVENT_FALLBACK, {"person": person, "label": res["label"], "agent": res["agent"],
                                              "error": (res["error"] or "")[:300], "actions": res["actions"]})
+    speech = extras.add_unavailable_notes(hass, conv_id, speech, t)  # fork: say plainly when a device is offline
     await extras.send_reply(  # fork: transcript of a voice note + yes/no buttons
         lambda payload: graph_post(hass, rt, payload),
         lambda to, body: send_text(hass, rt, to, body),

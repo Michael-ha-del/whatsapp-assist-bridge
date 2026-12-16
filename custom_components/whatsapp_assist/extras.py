@@ -160,3 +160,62 @@ async def voice_to_text(hass: HomeAssistant, version: str, token: str, audio_msg
     except Exception:  # noqa: BLE001
         _LOGGER.exception("WhatsApp: could not transcribe a voice message")
         return None
+
+
+# ---------------------------------------------------------------- unavailable devices
+
+NO_STATE = ("unavailable", "unknown")
+
+
+def _turn_tool_names(hass: HomeAssistant, conv_id: str) -> list[str]:
+    """Device names the AI passed to its tools in the last turn (the 'name' argument of Assist intents)."""
+    from homeassistant.components.conversation.chat_log import DATA_CHAT_LOGS
+
+    log = (hass.data.get(DATA_CHAT_LOGS) or {}).get(conv_id)
+    if log is None:
+        return []
+    start = getattr(log, "turn_start", None)
+    if start is None:
+        start = max((i for i, c in enumerate(log.content) if getattr(c, "role", "") == "user"), default=-1) + 1
+    names: list[str] = []
+    for c in log.content[start:]:
+        for call in getattr(c, "tool_calls", None) or []:
+            value = (getattr(call, "tool_args", None) or {}).get("name")
+            for n in value if isinstance(value, list) else [value]:
+                if isinstance(n, str) and n.strip():
+                    names.append(n.strip())
+    return names
+
+
+def _unavailable_matches(hass: HomeAssistant, names: list[str]) -> list[str]:
+    """Names (as the user knows them) of exposed devices that match the given names and are not reachable."""
+    from homeassistant.components.homeassistant.exposed_entities import async_should_expose
+    from homeassistant.helpers import entity_registry as er
+
+    wanted = {n.casefold() for n in names}
+    ent_reg = er.async_get(hass)
+    found: list[str] = []
+    for state in hass.states.async_all():
+        if state.state not in NO_STATE or not async_should_expose(hass, "conversation", state.entity_id):
+            continue
+        entry = ent_reg.async_get(state.entity_id)
+        labels = {str(state.attributes.get("friendly_name") or "")}
+        labels |= {a for a in (getattr(entry, "aliases", None) or ()) if isinstance(a, str)}
+        if any(lbl.strip().casefold() in wanted for lbl in labels if lbl.strip()):
+            found.append(str(state.attributes.get("friendly_name") or state.entity_id))
+    return found
+
+
+def add_unavailable_notes(hass: HomeAssistant, conv_id: str, speech: str, t: dict[str, str]) -> str:
+    """When the AI tried to use a device that is unavailable, say so plainly (never 'I did not understand')."""
+    try:
+        found = _unavailable_matches(hass, _turn_tool_names(hass, conv_id))
+    except Exception:  # noqa: BLE001 - never lose the answer because of this check
+        _LOGGER.exception("WhatsApp: unavailable-device check failed")
+        return speech
+    if not found:
+        return speech
+    notes = "\n".join(t["unavailable_note"].format(name=n) for n in dict.fromkeys(found))
+    _LOGGER.info("WhatsApp: request involved unavailable devices: %s", ", ".join(found))
+    text, buttons = split_confirm(speech)
+    return f"{text}\n\n{notes}".strip() + (f" {CONFIRM_MARKER}" if buttons else "")
