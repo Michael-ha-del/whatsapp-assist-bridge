@@ -219,3 +219,96 @@ def add_unavailable_notes(hass: HomeAssistant, conv_id: str, speech: str, t: dic
     _LOGGER.info("WhatsApp: request involved unavailable devices: %s", ", ".join(found))
     text, buttons = split_confirm(speech)
     return f"{text}\n\n{notes}".strip() + (f" {CONFIRM_MARKER}" if buttons else "")
+
+
+# ---------------------------------------------------------------- location pin
+
+TOOL_LOCATION = "whatsapp_assist__SendLocation"
+LOCATION_DESCRIPTION = (
+    "Send the current location of a device or person (for example the car) to the user as a WhatsApp map pin "
+    "that opens in maps and navigation apps. Use it whenever the user asks where something is. In name write "
+    "the device's name exactly as in the overview of the devices of this home. The pin is sent right after your "
+    "answer, so do not write coordinates or links yourself."
+)
+LOCATION_DOMAINS = ("device_tracker", "person")
+
+
+def _location_candidates(hass: HomeAssistant):
+    """Exposed entities that have a position: (state, set of names in lower case)."""
+    from homeassistant.components.homeassistant.exposed_entities import async_should_expose
+    from homeassistant.helpers import entity_registry as er
+
+    ent_reg = er.async_get(hass)
+    for state in hass.states.async_all():
+        if state.domain not in LOCATION_DOMAINS and "latitude" not in state.attributes:
+            continue
+        if not async_should_expose(hass, "conversation", state.entity_id):
+            continue
+        entry = ent_reg.async_get(state.entity_id)
+        names = {str(state.attributes.get("friendly_name") or ""), state.entity_id}
+        names |= {a for a in (getattr(entry, "aliases", None) or ()) if isinstance(a, str)}
+        yield state, {n.strip().casefold() for n in names if n and n.strip()}
+
+
+def find_location(hass: HomeAssistant, name: str):
+    """Name -> (display name, latitude, longitude) of the best matching exposed entity, or a reason string."""
+    wanted = (name or "").strip().casefold()
+    if not wanted:
+        return "no name was given"
+    exact, partial = [], []
+    for state, names in _location_candidates(hass):
+        if wanted in names:
+            exact.append(state)
+        elif any(wanted in n or n in wanted for n in names):
+            partial.append(state)
+    matches = exact or partial
+    if not matches:
+        return f"no device with a location matches '{name}'"
+    state = matches[0]
+    lat, lon = state.attributes.get("latitude"), state.attributes.get("longitude")
+    if lat is None or lon is None:
+        return f"the location of '{state.name}' is unknown right now"
+    return state.name, float(lat), float(lon)
+
+
+def location_tools() -> list:
+    """The SendLocation tool, for llm.py (only offered while a WhatsApp message is being answered)."""
+    import probatio
+    from homeassistant.helpers.llm import LLMContext, Tool, ToolAnnotations, ToolInput, ToolResult
+
+    from . import scheduler
+
+    class SendLocationTool(Tool):
+        name = TOOL_LOCATION
+        title = "Send a location pin"
+        description = LOCATION_DESCRIPTION
+        integration = "whatsapp_assist"
+        parameters = probatio.Schema({probatio.Required("name", description="Name of the device or person"): str})
+        annotations = ToolAnnotations(read_only=True, destructive=False, idempotent=True, open_world=False)
+
+        async def async_call(self, hass: HomeAssistant, tool_input: ToolInput,
+                             llm_context: LLMContext) -> ToolResult:
+            if not scheduler.is_whatsapp_turn(hass, llm_context.context):
+                return ToolResult(data={"success": False, "error": "only available in WhatsApp"}, error=True)
+            found = find_location(hass, str((tool_input.tool_args or {}).get("name") or ""))
+            if isinstance(found, str):
+                return ToolResult(data={"success": False, "error": found}, error=True)
+            display, lat, lon = found
+            pending = hass.data.setdefault("whatsapp_assist_locations", {})
+            pending.setdefault(llm_context.context.id, []).append((display, lat, lon))
+            return ToolResult(data={"success": True, "result": {
+                "ok": True, "message": f"A map pin of {display} will be sent right after your answer. "
+                                       "Do not write coordinates or links."}})
+
+    return [SendLocationTool()]
+
+
+async def send_pending_locations(hass: HomeAssistant, context_id: str,
+                                 post: Callable[[dict], Awaitable[dict]], to: str) -> None:
+    """Send the map pins the AI asked for during this message (after the text answer)."""
+    for display, lat, lon in hass.data.get("whatsapp_assist_locations", {}).pop(context_id, []):
+        try:
+            await post({"recipient_type": "individual", "to": to, "type": "location", "location": {
+                "latitude": lat, "longitude": lon, "name": display}})
+        except Exception:  # noqa: BLE001
+            _LOGGER.exception("WhatsApp: could not send a location pin")

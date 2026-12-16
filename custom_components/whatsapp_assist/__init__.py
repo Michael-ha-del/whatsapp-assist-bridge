@@ -571,7 +571,7 @@ async def handle_message(hass: HomeAssistant, rt: Runtime, msg: dict) -> None:
         # Own (non-ULID) id: HA keeps it as is, so after a failure we can look into that exact turn.
         conv_id = f"wa-{hashlib.sha256(sender.encode()).hexdigest()[:8]}-{int(now)}"
     rt.sessions[sender] = (conv_id, time.time())
-    prompt = " ".join(p for p in (t["prompt"], t["prompt_schedule"], t["prompt_confirm"],  # fork: yes/no buttons
+    prompt = " ".join(p for p in (t["prompt"], t["prompt_schedule"], t["prompt_confirm"], t["prompt_location"],  # fork
                                   rt.opt(CONF_EXTRA_PROMPT)) if p).strip()
     before = {s.entity_id: s.state for s in hass.states.async_all()}  # for the truth check
 
@@ -636,6 +636,7 @@ async def handle_message(hass: HomeAssistant, rt: Runtime, msg: dict) -> None:
         lambda payload: graph_post(hass, rt, payload),
         lambda to, body: send_text(hass, rt, to, body),
         sender, speech or t["done"], heard, t)
+    await extras.send_pending_locations(hass, context.id, lambda payload: graph_post(hass, rt, payload), sender)
     _LOGGER.debug("WhatsApp %s: %r -> %r", person, text[:200], (speech or "")[:200])
 
 

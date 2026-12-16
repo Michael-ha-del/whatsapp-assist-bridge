@@ -14,7 +14,7 @@ from homeassistant.components.llm import LLMTools
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.llm import LLM_API_ASSIST, LLMContext, Tool, ToolAnnotations, ToolInput, ToolResult
 
-from . import scheduler
+from . import extras, scheduler
 from .const import DOMAIN
 
 TOOL_SCHEDULE = f"{DOMAIN}__ScheduleAction"
@@ -83,4 +83,5 @@ class CancelScheduledActionsTool(_BridgeTool):
 def async_get_tools(hass: HomeAssistant, llm_context: LLMContext, api_id: str) -> LLMTools | None:
     if api_id != LLM_API_ASSIST or not scheduler.is_whatsapp_turn(hass, llm_context.context):
         return None
-    return LLMTools(tools=[ScheduleActionTool(), GetScheduledActionsTool(), CancelScheduledActionsTool()])
+    return LLMTools(tools=[ScheduleActionTool(), GetScheduledActionsTool(), CancelScheduledActionsTool(),
+                           *extras.location_tools()])  # fork: map pin
