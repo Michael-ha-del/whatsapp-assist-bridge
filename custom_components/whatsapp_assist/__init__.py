@@ -32,7 +32,7 @@ import homeassistant.helpers.config_validation as cv
 from homeassistant.helpers.storage import Store
 from homeassistant.util import slugify
 
-from . import api, scheduler as sched, truth
+from . import api, extras, scheduler as sched, truth
 from .const import (
     ACTION_ID_PREFIX, CONF_ACCESS_TOKEN, CONF_AGENT_ID, CONF_APP_SECRET, CONF_EXTRA_PROMPT, CONF_FALLBACK_AGENT_ID,
     CONF_GRAPH_VERSION, CONF_LANGUAGE, CONF_MIRROR_PHONE, CONF_PHONE_NUMBER_ID, CONF_SENDERS, CONF_SESSION_MINUTES,
@@ -529,8 +529,18 @@ async def handle_message(hass: HomeAssistant, rt: Runtime, msg: dict) -> None:
         return
     rt.touch(sender, now)
 
+    heard = None  # fork: the transcript of a voice note, shown at the top of the reply
     if mtype == "text":
         text = msg.get("text", {}).get("body", "").strip()
+    elif mtype == "audio":  # fork: voice note -> speech-to-text
+        await mark_read_typing(hass, rt, mid)
+        heard = await extras.voice_to_text(
+            hass, rt.opt(CONF_GRAPH_VERSION, DEFAULT_GRAPH_VERSION), rt.opt(CONF_ACCESS_TOKEN),
+            msg.get("audio", {}), rt.opt(CONF_LANGUAGE, DEFAULT_LANGUAGE))
+        if not heard:
+            await send_text(hass, rt, sender, t["voice_failed"], reply_to=mid)
+            return
+        text = heard
     elif mtype == "button":
         text = msg.get("button", {}).get("text", "").strip()
     elif mtype == "interactive":
@@ -539,7 +549,8 @@ async def handle_message(hass: HomeAssistant, rt: Runtime, msg: dict) -> None:
         if bid.startswith(ACTION_ID_PREFIX):
             await _phone_button(hass, rt, sender, user_id, bid, mid)
             return
-        text = (it.get("button_reply") or it.get("list_reply") or {}).get("title", "").strip()
+        text = extras.confirm_reply_text(bid, t) or (  # fork: yes/no buttons -> plain yes/no
+            (it.get("button_reply") or it.get("list_reply") or {}).get("title", "").strip())
     else:
         await send_text(hass, rt, sender, t["text_only"], reply_to=mid)
         return
@@ -560,7 +571,8 @@ async def handle_message(hass: HomeAssistant, rt: Runtime, msg: dict) -> None:
         # Own (non-ULID) id: HA keeps it as is, so after a failure we can look into that exact turn.
         conv_id = f"wa-{hashlib.sha256(sender.encode()).hexdigest()[:8]}-{int(now)}"
     rt.sessions[sender] = (conv_id, time.time())
-    prompt = " ".join(p for p in (t["prompt"], t["prompt_schedule"], rt.opt(CONF_EXTRA_PROMPT)) if p).strip()
+    prompt = " ".join(p for p in (t["prompt"], t["prompt_schedule"], t["prompt_confirm"],  # fork: yes/no buttons
+                                  rt.opt(CONF_EXTRA_PROMPT)) if p).strip()
     before = {s.entity_id: s.state for s in hass.states.async_all()}  # for the truth check
 
     async def run(agent: str | None, cid: str) -> tuple[bool, str]:
@@ -619,7 +631,10 @@ async def handle_message(hass: HomeAssistant, rt: Runtime, msg: dict) -> None:
                         person, (res["error"] or "")[:300], res["label"], res["agent"], res["tried"], res["actions"])
         hass.bus.async_fire(EVENT_FALLBACK, {"person": person, "label": res["label"], "agent": res["agent"],
                                              "error": (res["error"] or "")[:300], "actions": res["actions"]})
-    await send_text(hass, rt, sender, speech or t["done"])
+    await extras.send_reply(  # fork: transcript of a voice note + yes/no buttons
+        lambda payload: graph_post(hass, rt, payload),
+        lambda to, body: send_text(hass, rt, to, body),
+        sender, speech or t["done"], heard, t)
     _LOGGER.debug("WhatsApp %s: %r -> %r", person, text[:200], (speech or "")[:200])
 
 

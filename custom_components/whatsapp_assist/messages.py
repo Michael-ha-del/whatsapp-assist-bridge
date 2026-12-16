@@ -35,7 +35,16 @@ TEXTS: dict[str, dict[str, str]] = {
             "say exactly that, and when it will be turned off (or on). "
             "Use GetScheduledActions when asked what is scheduled, and CancelScheduledActions to cancel."
         ),
-        "text_only": "For now I only understand text messages.",
+        "text_only": "For now I only understand text and voice messages.",
+        "prompt_confirm": (
+            "Whenever your answer asks the user to confirm an action with yes or no, end the answer with the exact "
+            "text [CONFIRM]. Do not add it to any other answer."
+        ),
+        "voice_heard": "🎤 {text}",
+        "voice_failed": "I could not understand the voice message. Please try again or write it.",
+        "confirm_yes_btn": "✅ Yes", "confirm_no_btn": "❌ No",
+        "confirm_yes_word": "yes", "confirm_no_word": "no",
+        "confirm_short": "Should I go ahead?",
         "new_chat": "Started a new conversation.",
         "done": "Done.",
         "busy": "The AI service is busy right now and I could not answer. Please try again in a minute.",
@@ -127,7 +136,16 @@ TEXTS: dict[str, dict[str, str]] = {
             "כשהכלי עונה שהמכשיר כבר במצב דלוק (או כבר במצב כבוי), כתוב בדיוק את זה, ומתי הוא יכבה (או יידלק). "
             "כששואלים מה מתוזמן השתמש ב-GetScheduledActions, ולביטול ב-CancelScheduledActions."
         ),
-        "text_only": "כרגע אני מבין רק הודעות טקסט.",
+        "text_only": "כרגע אני מבין רק הודעות טקסט והודעות קוליות.",
+        "prompt_confirm": (
+            "בכל פעם שהתשובה שלך מבקשת מהמשתמש לאשר פעולה בכן או לא, סיים את התשובה בדיוק בטקסט [CONFIRM]. "
+            "אל תוסיף אותו לשום תשובה אחרת."
+        ),
+        "voice_heard": "🎤 {text}",
+        "voice_failed": "לא הצלחתי להבין את ההודעה הקולית. אפשר לנסות שוב או לכתוב.",
+        "confirm_yes_btn": "✅ כן", "confirm_no_btn": "❌ לא",
+        "confirm_yes_word": "כן", "confirm_no_word": "לא",
+        "confirm_short": "לבצע?",
         "new_chat": "התחלנו שיחה חדשה.",
         "done": "בוצע.",
         "busy": "שירות הבינה המלאכותית עמוס כרגע ולא הצלחתי לענות. נסה שוב בעוד דקה.",
