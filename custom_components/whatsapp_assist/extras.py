@@ -86,7 +86,18 @@ async def download_media(hass: HomeAssistant, version: str, token: str, media_id
     async with session.get(url, headers={"Authorization": f"Bearer {token}"}, timeout=60) as r:
         if r.status >= 400:
             raise ValueError(f"media download failed: HTTP {r.status}")
-        data = await r.content.read(MAX_AUDIO_BYTES + 1)
+        if (r.content_length or 0) > MAX_AUDIO_BYTES:
+            raise ValueError("voice note too large")
+        # read the whole body: content.read(n) may return only the first chunk, which cut longer voice notes
+        data = bytearray()
+        async for chunk in r.content.iter_chunked(64 * 1024):
+            data.extend(chunk)
+            if len(data) > MAX_AUDIO_BYTES:
+                raise ValueError("voice note too large")
+        data = bytes(data)
+        expected = int(meta.get("file_size") or 0)
+        if expected and len(data) != expected:
+            _LOGGER.warning("WhatsApp: voice note download incomplete (%s of %s bytes)", len(data), expected)
     if len(data) > MAX_AUDIO_BYTES:
         raise ValueError("voice note too large")
     return data
