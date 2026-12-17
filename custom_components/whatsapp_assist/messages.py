@@ -40,13 +40,18 @@ TEXTS: dict[str, dict[str, str]] = {
             "Whenever your answer asks the user to confirm an action with yes or no, end the answer with the exact "
             "text [CONFIRM]. Do not add it to any other answer."
         ),
-        "voice_heard": "🎤 {text}",
-        "voice_failed": "I could not understand the voice message. Please try again or write it.",
         "confirm_yes_btn": "✅ Yes", "confirm_no_btn": "❌ No",
         "confirm_yes_word": "yes", "confirm_no_word": "no",
         "confirm_short": "Should I go ahead?",
         "prompt_location": "When asked where the car, a device or a person is, call SendLocation with its name; the map pin is sent after your short answer.",
         "unavailable_note": "⚠️ {name} is not available right now (probably no power or no network connection), so nothing was done.",
+        "voice_heard": "🎤 Heard: {text}",
+        "voice_failed": "I could not make out the voice note. Please try again, or write it.",
+        "voice_too_long": "The voice note is too long for me. Up to a minute, please.",
+        "prompt_voice": (
+            "This message was spoken as a voice note and turned into text automatically, so a word may be wrong. "
+            "If it does not make sense for this home, do not guess: ask."
+        ),
         "new_chat": "Started a new conversation.",
         "done": "Done.",
         "busy": "The AI service is busy right now and I could not answer. Please try again in a minute.",
@@ -143,13 +148,18 @@ TEXTS: dict[str, dict[str, str]] = {
             "בכל פעם שהתשובה שלך מבקשת מהמשתמש לאשר פעולה בכן או לא, סיים את התשובה בדיוק בטקסט [CONFIRM]. "
             "אל תוסיף אותו לשום תשובה אחרת."
         ),
-        "voice_heard": "🎤 {text}",
-        "voice_failed": "לא הצלחתי להבין את ההודעה הקולית. אפשר לנסות שוב או לכתוב.",
         "confirm_yes_btn": "✅ כן", "confirm_no_btn": "❌ לא",
         "confirm_yes_word": "כן", "confirm_no_word": "לא",
         "confirm_short": "לבצע?",
         "prompt_location": "כששואלים איפה הרכב, מכשיר או אדם, הפעל את SendLocation עם השם שלו; סיכת המפה תישלח אחרי התשובה הקצרה שלך.",
         "unavailable_note": "⚠️ {name} לא זמין כרגע (כנראה אין לו חשמל או חיבור לרשת), ולכן לא בוצע בו שום דבר.",
+        "voice_heard": "🎤 שמעתי: {text}",
+        "voice_failed": "לא הצלחתי להבין את ההודעה הקולית. אפשר לנסות שוב, או לכתוב.",
+        "voice_too_long": "ההודעה הקולית ארוכה מדי בשבילי. עד דקה, בבקשה.",
+        "prompt_voice": (
+            "ההודעה הזאת נאמרה כהודעה קולית והומרה לטקסט אוטומטית, ולכן ייתכן שמילה בה שגויה. "
+            "אם היא לא הגיונית לבית הזה, אל תנחש: שאל."
+        ),
         "new_chat": "התחלנו שיחה חדשה.",
         "done": "בוצע.",
         "busy": "שירות הבינה המלאכותית עמוס כרגע ולא הצלחתי לענות. נסה שוב בעוד דקה.",
