@@ -718,10 +718,13 @@ async def handle_message(hass: HomeAssistant, rt: Runtime, msg: dict) -> None:
     try:
         res = await converse_with_fallback(run, actions_in_turn, primary, fallback, conv_id,
                                            msg_busy=t["busy"], msg_acted=t["acted"],
-                                           before_attempt=lambda: mark_read_typing(hass, rt, mid))
+                                           before_attempt=lambda: mark_read_typing(hass, rt, mid),
+                                           primary_timeout=20)  # fork: hand off to the backup sooner
     finally:
         rt.active.pop(context.id, None)
     speech = res["speech"]
+    if res["label"] == "failed" and not res["actions"]:
+        speech = extras.failure_text(res["error"], t)  # fork: say why it failed
     if res["label"] == "acted":
         summary = summarize_actions(turn_results(conv_id) or [], t)
         if summary:

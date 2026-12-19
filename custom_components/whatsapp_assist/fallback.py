@@ -54,8 +54,8 @@ async def converse_with_fallback(
     last_err = ""
     tried: list[str] = []
     for label, agent, tmo in plan:
-        if label == "retry" and not is_transient(last_err):
-            continue
+        if label == "retry" and (not is_transient(last_err) or last_err == "timeout"):
+            continue  # fork: a slow model stays slow, go straight to the backup
         if label == "fallback" and (not fallback or fallback == primary):
             break
         if label != "primary":

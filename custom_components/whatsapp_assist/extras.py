@@ -217,3 +217,20 @@ async def send_pending_locations(hass: HomeAssistant, context_id: str,
                 "latitude": lat, "longitude": lon, "name": display}})
         except Exception:  # noqa: BLE001
             _LOGGER.exception("WhatsApp: could not send a location pin")
+
+
+# ---------------------------------------------------------------- failure reason
+
+
+def failure_text(err: str, t: dict[str, str]) -> str:
+    """The real reason the AI did not answer, instead of always "busy"."""
+    e = (err or "").lower()
+    if "404" in e or "not_found" in e or "no longer available" in e or "not found" in e:
+        return t["fail_model"]
+    if e == "timeout":
+        return t["fail_slow"]
+    if any(k in e for k in ("429", "resource_exhausted", "resource exhausted", "quota")):
+        return t["fail_quota"]
+    if any(k in e for k in ("503", "unavailable", "high demand", "overload")):
+        return t["busy"]
+    return t["fail_other"]
