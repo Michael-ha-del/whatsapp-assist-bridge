@@ -69,7 +69,7 @@ class ReminderBook:
 
     def __init__(self, hass: HomeAssistant, entry_id: str, texts: Callable[[], dict[str, str]],
                  send: Callable[[str, str, list[tuple[str, str]]], Awaitable[str | None]],
-                 to_phone: Callable[[str, str], Awaitable[Any]],
+                 to_phone: Callable[[str, str, list[tuple[str, str]]], Awaitable[Any]],
                  allowed: Callable[[str, str], Awaitable[bool]]) -> None:
         self.hass = hass
         self.items: dict[str, Reminder] = {}
@@ -83,7 +83,7 @@ class ReminderBook:
         # (wa_id, text, [(button id, title)]) -> WhatsApp message id, or None when it went to the phone app instead.
         # Raises NoInternet.
         self._send = send
-        self._to_phone = to_phone  # (wa_id, text): the Home Assistant app of that person
+        self._to_phone = to_phone  # (wa_id, text, buttons): the Home Assistant app of that person
         self._allowed = allowed  # (wa_id, user id) -> still an allowed sender, linked to that same user?
 
     async def async_load(self) -> None:
@@ -290,28 +290,52 @@ class ReminderBook:
             _LOGGER.exception("WhatsApp: a reminder failed")
 
     async def _deliver(self, item: Reminder, text: str, now: datetime) -> None:
-        token, t = secrets.token_hex(6), self._texts()
-        record = {"sender": item.sender, "text": item.text, "time": now.timestamp(), "message": text, "mid": None}
+        token = secrets.token_hex(6)
+        record = {"sender": item.sender, "user_id": item.user_id, "text": item.text, "time": now.timestamp(), "message": text, "mid": None}
         self.sent[token] = record
         try:
-            record["mid"] = await self._send(item.sender, text, [
-                (f"{BUTTON_PREFIX}{a}:{token}", t[f"remind_btn_{a}"]) for a in ("done", "snooze", "timer")])
+            record["mid"] = await self._send(item.sender, text, self._buttons(token))
         except NoInternet:
+            self.sent.pop(token, None)
             raise
         except Exception as err:  # noqa: BLE001
+            self.sent.pop(token, None)
             _LOGGER.error("WhatsApp: a reminder could not be sent: %s", err)
-        finally:
-            if record["mid"] is None:  # not in WhatsApp, so it has no buttons
-                self.sent.pop(token, None)
+
+    def _buttons(self, token: str) -> list[tuple[str, str]]:
+        t = self._texts()
+        return [(f"{BUTTON_PREFIX}{a}:{token}", t[f"remind_btn_{a}"]) for a in ("done", "snooze", "timer")]
 
     async def async_undelivered(self, mid: str | None) -> None:
         """WhatsApp accepted a message and reported later that it was not delivered: if it was a reminder, use the app."""
         token = next((k for k, v in self.sent.items() if mid and v.get("mid") == mid), None)
         if token is None:
             return
-        record = self.sent.pop(token)  # so a second report of the same message does nothing
+        record = self.sent[token]
+        record["mid"] = None  # so a second report of the same message does nothing
         await self._save()
-        await self._to_phone(record["sender"], record["message"])
+        await self._to_phone(record["sender"], record["message"], self._buttons(token))
+
+    async def async_phone_action(self, action_id: str, reply: object) -> None:
+        """A button of a reminder in the Home Assistant app. The token in its id was sent only to that person."""
+        action, _, token = action_id.removeprefix(BUTTON_PREFIX).partition(":")
+        record = self.sent.get(token)
+        if record is None:
+            _LOGGER.info("WhatsApp: a button of an old reminder was tapped in the app")
+            return
+        sender, user_id = record["sender"], str(record.get("user_id"))
+        if not await self._allowed(sender, user_id):
+            return
+        answer = await self.async_button(sender, user_id, action_id)
+        if action == "timer" and sender in self.waiting:  # the app asks for the number itself, in the same step
+            answer = await self._minutes(sender, user_id, str(reply or ""), dt_util.now())
+            self.waiting.pop(sender, None)
+            if answer != SET:
+                bad = self._texts()["remind_bad_minutes"].format(max=MAX_MINUTES)
+                await self._to_phone(sender, bad, self._buttons(token))
+                return
+        if answer != SET:
+            await self._to_phone(sender, answer, [])
 
     def _text(self, text: str, due: datetime, now: datetime) -> str:
         t = self._texts()

@@ -152,12 +152,18 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     async def remind(to: str, text: str, buttons: list[tuple[str, str]]) -> str | None:  # fork
         return await deliver_reminder(hass, rt, to, text, buttons)
 
-    async def remind_phone(to: str, text: str) -> None:
-        await reminder_to_phone(hass, rt, to, text)
+    async def remind_phone(to: str, text: str, buttons: list[tuple[str, str]]) -> None:
+        await reminder_to_phone(hass, rt, to, text, buttons)
+
+    async def phone_action(event: Event) -> None:
+        action = str(event.data.get("action") or "")
+        if action.startswith(BUTTON_PREFIX) and rt.reminders is not None:
+            await rt.reminders.async_phone_action(action, event.data.get("reply_text"))
 
     rt.reminders = ReminderBook(hass, entry.entry_id, lambda: rt.t, remind, remind_phone, still_allowed)
     await rt.reminders.async_load()
     entry.async_on_unload(rt.reminders.async_unload)
+    entry.async_on_unload(hass.bus.async_listen(EVENT_PHONE_ACTION, phone_action))
     if not hass.data[DOMAIN].get("intents"):
         sched.async_register_legacy_intents(hass)
         hass.data[DOMAIN]["intents"] = True
@@ -367,21 +373,28 @@ async def deliver_reminder(hass: HomeAssistant, rt: Runtime, to: str, text: str,
         raise NoInternet from err
     except Exception as err:  # noqa: BLE001 - mostly Meta refusing: there is internet, and the app may work
         _LOGGER.warning("WhatsApp: a reminder goes to the Home Assistant app instead: %s", err)
-    await reminder_to_phone(hass, rt, to, text)
+    await reminder_to_phone(hass, rt, to, text, buttons)
     return None
 
 
-async def reminder_to_phone(hass: HomeAssistant, rt: Runtime, to: str, text: str) -> None:
+async def reminder_to_phone(hass: HomeAssistant, rt: Runtime, to: str, text: str,
+                            buttons: list[tuple[str, str]]) -> None:
     """Fork: a notification on the phone(s) of this person only, not copied back to WhatsApp."""
     person = rt.senders.get(to)
     phones = [s for s, p in phone_services_by_person(hass).items() if p == person] if person else []
     if not phones:
         _LOGGER.error("WhatsApp: a reminder is lost: %s has no phone with the Home Assistant app", person)
+    actions: list[dict] = [{"action": bid, "title": title} for bid, title in buttons]
+    for action in actions:
+        if action["action"].startswith(f"{BUTTON_PREFIX}timer:"):  # opens a text field in the notification
+            action |= {"behavior": "textInput", "textInputButtonTitle": rt.t["remind_send"],
+                       "textInputPlaceholder": rt.t["remind_minutes"]}
+    data = {"message": text, **({"data": {"actions": actions}} if actions else {})}
     for service in phones:
         context = Context()
         rt.no_copy.append(context.id)
         try:
-            await hass.services.async_call("notify", service, {"message": text}, blocking=True, context=context)
+            await hass.services.async_call("notify", service, data, blocking=True, context=context)
         except Exception as err:  # noqa: BLE001 - the other phones still get it
             _LOGGER.error("WhatsApp: a reminder could not be sent to %s: %s", service, err)
 

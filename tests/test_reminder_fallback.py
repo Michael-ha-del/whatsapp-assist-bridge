@@ -99,7 +99,7 @@ async def test_meta_refuses(home, sent, freezer, net, phones):
     await write(home, "1800 כדור")
     net.error = HomeAssistantError("WhatsApp API error 400: 131047")
     await forward(home, freezer, minutes=20)
-    assert messages(phones["alex"]) == ["📌 Reminder: כדור"] and book(home).items == {} and book(home).sent == {}
+    assert messages(phones["alex"]) == ["📌 Reminder: כדור"] and book(home).items == {}
 
 
 async def test_meta_reports_later_that_it_was_not_delivered(home, sent, freezer, net, phones):
@@ -202,3 +202,63 @@ async def test_buttons_of_the_old_message_end_when_the_snooze_came(home, sent, f
     sent.clear()
     await tap(home, old, 0)
     assert texts_of(sent) == ["This button is no longer active."]
+
+
+async def app_reminder(hass, sent, freezer, net, phones) -> dict[str, dict]:  # noqa: F811
+    """A reminder that came in the app. Returns its buttons by kind."""
+    await write(hass, "1800 כדור")
+    net.error = HomeAssistantError("131047")
+    await forward(hass, freezer, minutes=20)
+    net.error = None
+    sent.clear()
+    return {a["action"].split(":")[1]: a for a in phones["alex"][-1].data["data"]["actions"]}
+
+
+async def press(hass, action: dict, reply: str | None = None) -> None:
+    hass.bus.async_fire("mobile_app_notification_action", {
+        "action": action["action"], **({"reply_text": reply} if reply is not None else {})})
+    await hass.async_block_till_done()
+
+
+async def test_app_buttons(home, sent, freezer, net, phones):
+    buttons = await app_reminder(home, sent, freezer, net, phones)
+    assert list(buttons) == ["done", "snooze", "timer"]
+    assert buttons["timer"]["behavior"] == "textInput" and "behavior" not in buttons["snooze"]
+    await press(home, buttons["snooze"])
+    assert len(book(home).items) == 1
+    await press(home, buttons["done"])  # also cancels the snooze
+    assert book(home).items == {} and len(phones["alex"]) == 1 and sent == []
+    await press(home, buttons["done"])  # an old one
+    assert len(phones["alex"]) == 1
+
+
+async def test_app_timer(home, sent, freezer, net, phones):
+    buttons = await app_reminder(home, sent, freezer, net, phones)
+    for bad in ("", "abc", "0", "5000", None):
+        await press(home, buttons["timer"], bad)
+        assert messages(phones["alex"])[-1] == "Please send a number of minutes from 1 to 1440."
+        assert phones["alex"][-1].data["data"]["actions"][2]["action"] == buttons["timer"]["action"]
+    assert book(home).items == {} and book(home).waiting == {}
+    await press(home, buttons["timer"], "60")
+    assert len(phones["alex"]) == 6 and sent == []
+    await forward(home, freezer, minutes=59, seconds=50)
+    assert sent == []
+    await forward(home, freezer, seconds=11)
+    assert reminders_of(sent) == ["📌 Reminder: כדור"]
+
+
+async def test_app_buttons_after_a_late_delivery_failure_and_a_restart(home, sent, freezer, net, phones):
+    await write(home, "1800 כדור")
+    await forward(home, freezer, minutes=20)
+    await failed(home, f"wamid.out{len(sent)}")
+    await restart(home, freezer, minutes=1)
+    await started(home)
+    await press(home, phones["alex"][-1].data["data"]["actions"][1])
+    assert len(book(home).items) == 1
+
+
+async def test_app_buttons_of_a_removed_person(home, sent, freezer, net, phones):
+    buttons = await app_reminder(home, sent, freezer, net, phones)
+    rt_of(home).senders.clear()
+    await press(home, buttons["snooze"])
+    assert book(home).items == {}
