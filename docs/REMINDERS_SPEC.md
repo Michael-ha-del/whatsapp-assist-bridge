@@ -38,6 +38,7 @@ Order is always: (date or days) → time → text.
 | Snoozing a repeating reminder | Does not change its schedule. |
 | No tap | No second reminder. |
 | Server was down | Send late, with a note such as `באיחור, הייתה אמורה להגיע ב-20:02`. For a repeating reminder only the latest missed one. |
+| No internet (nothing can be sent) | Try again 1 minute later, then every 2 minutes, 5 retries in all (1, 3, 5, 7, 9 minutes after the failure); then once more an hour later; then give up. |
 | Outside the 24 h window, or sending failed | Home Assistant app notification to that same person. **Never a paid template.** |
 
 ## Technical notes for the build

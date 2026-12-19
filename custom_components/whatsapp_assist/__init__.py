@@ -44,7 +44,7 @@ from .const import (
 )
 from .fallback import converse_with_fallback, is_read_only, summarize_actions
 from .messages import RESET_WORDS, texts
-from .reminder_book import SET, ReminderBook
+from .reminder_book import BUTTON_PREFIX, SET, ReminderBook
 
 _LOGGER = logging.getLogger(__name__)
 PLATFORMS = [Platform.NOTIFY]
@@ -146,8 +146,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     await rt.scheduler.async_load()
     entry.async_on_unload(rt.scheduler.async_unload)
 
-    async def remind(to: str, text: str) -> None:  # fork: never a (paid) template, so not send_alert
-        await send_text(hass, rt, to, text)
+    async def remind(to: str, text: str, buttons: list[tuple[str, str]]) -> None:
+        await send_reminder(hass, rt, to, text, buttons)  # fork: never a (paid) template, so not send_alert
 
     rt.reminders = ReminderBook(hass, entry.entry_id, lambda: rt.t, remind, still_allowed)
     await rt.reminders.async_load()
@@ -332,6 +332,24 @@ async def send_reaction(hass: HomeAssistant, rt: Runtime, to: str, message_id: s
     """Fork: an emoji on the person's own message, instead of an answer."""
     await graph_post(hass, rt, {"recipient_type": "individual", "to": to, "type": "reaction",
                                 "reaction": {"message_id": message_id, "emoji": emoji}})
+
+
+async def send_reminder(hass: HomeAssistant, rt: Runtime, to: str, text: str, buttons: list[tuple[str, str]]) -> None:
+    """Fork: a reminder with its buttons, [(button id, title)]."""
+    if len(text) > 1024:  # the limit of a message with buttons: the whole text first, then its beginning with buttons
+        await send_text(hass, rt, to, text)
+        text = text[:100] + "…"
+    await graph_post(hass, rt, {"recipient_type": "individual", "to": to, "type": "interactive", "interactive": {
+        "type": "button", "body": {"text": text}, "action": {"buttons": [
+            {"type": "reply", "reply": {"id": bid, "title": title[:20]}} for bid, title in buttons]}}})
+
+
+async def _answer_reminder(hass: HomeAssistant, rt: Runtime, to: str, mid: str, answer: str) -> None:
+    """Fork: ✅ on the person's message, or a text when there is something to say."""
+    if answer == SET:
+        await send_reaction(hass, rt, to, mid)
+    else:
+        await send_text(hass, rt, to, answer, reply_to=mid)
 
 
 def _one_line(text: str, limit: int = 900) -> str:
@@ -546,6 +564,9 @@ async def handle_message(hass: HomeAssistant, rt: Runtime, msg: dict) -> None:
         return
     rt.touch(sender, now)
 
+    if mtype != "text" and rt.reminders is not None:
+        rt.reminders.stop_waiting(sender)  # fork: a number after this is not the answer to "how many minutes?"
+
     heard = ""  # what was understood from a voice note
     if mtype == "text":
         text = msg.get("text", {}).get("body", "").strip()
@@ -556,6 +577,9 @@ async def handle_message(hass: HomeAssistant, rt: Runtime, msg: dict) -> None:
         bid = str((it.get("button_reply") or {}).get("id", ""))
         if bid.startswith(ACTION_ID_PREFIX):
             await _phone_button(hass, rt, sender, user_id, bid, mid)
+            return
+        if bid.startswith(BUTTON_PREFIX) and rt.reminders is not None:  # fork
+            await _answer_reminder(hass, rt, sender, mid, await rt.reminders.async_button(sender, user_id, bid))
             return
         text = extras.confirm_reply_text(bid, t) or (  # fork: yes/no buttons -> plain yes/no
             (it.get("button_reply") or it.get("list_reply") or {}).get("title", "").strip())
@@ -582,11 +606,8 @@ async def handle_message(hass: HomeAssistant, rt: Runtime, msg: dict) -> None:
 
     if mtype == "text" and rt.reminders is not None:  # fork: typed reminders never reach the AI
         answer = await rt.reminders.async_message(sender, user_id, text)
-        if answer == SET:
-            await send_reaction(hass, rt, sender, mid)
-            return
         if answer:
-            await send_text(hass, rt, sender, answer, reply_to=mid)
+            await _answer_reminder(hass, rt, sender, mid, answer)
             return
 
     await mark_read_typing(hass, rt, mid)
