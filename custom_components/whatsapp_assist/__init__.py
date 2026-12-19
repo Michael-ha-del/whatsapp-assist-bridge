@@ -14,9 +14,10 @@ import hmac
 import json
 import logging
 import time
+from collections import deque
 from dataclasses import dataclass, field
 
-from aiohttp import web
+from aiohttp import ClientError, web
 import voluptuous as vol
 
 from homeassistant.components import conversation
@@ -44,7 +45,7 @@ from .const import (
 )
 from .fallback import converse_with_fallback, is_read_only, summarize_actions
 from .messages import RESET_WORDS, texts
-from .reminder_book import BUTTON_PREFIX, SET, ReminderBook
+from .reminder_book import BUTTON_PREFIX, SET, NoInternet, ReminderBook
 
 _LOGGER = logging.getLogger(__name__)
 PLATFORMS = [Platform.NOTIFY]
@@ -101,6 +102,8 @@ class Runtime:
     active: dict[str, tuple[str, str]] = field(default_factory=dict)
     scheduler: sched.Scheduler | None = None  # scheduled on/off actions
     reminders: ReminderBook | None = None  # fork: reminders
+    # fork: context ids of phone notifications that must not be copied to WhatsApp
+    no_copy: deque[str] = field(default_factory=lambda: deque(maxlen=50))
 
     def touch(self, wa_id: str, when: float) -> None:
         self.last_inbound[wa_id] = when
@@ -146,10 +149,13 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     await rt.scheduler.async_load()
     entry.async_on_unload(rt.scheduler.async_unload)
 
-    async def remind(to: str, text: str, buttons: list[tuple[str, str]]) -> None:
-        await send_reminder(hass, rt, to, text, buttons)  # fork: never a (paid) template, so not send_alert
+    async def remind(to: str, text: str, buttons: list[tuple[str, str]]) -> str | None:  # fork
+        return await deliver_reminder(hass, rt, to, text, buttons)
 
-    rt.reminders = ReminderBook(hass, entry.entry_id, lambda: rt.t, remind, still_allowed)
+    async def remind_phone(to: str, text: str) -> None:
+        await reminder_to_phone(hass, rt, to, text)
+
+    rt.reminders = ReminderBook(hass, entry.entry_id, lambda: rt.t, remind, remind_phone, still_allowed)
     await rt.reminders.async_load()
     entry.async_on_unload(rt.reminders.async_unload)
     if not hass.data[DOMAIN].get("intents"):
@@ -334,14 +340,50 @@ async def send_reaction(hass: HomeAssistant, rt: Runtime, to: str, message_id: s
                                 "reaction": {"message_id": message_id, "emoji": emoji}})
 
 
-async def send_reminder(hass: HomeAssistant, rt: Runtime, to: str, text: str, buttons: list[tuple[str, str]]) -> None:
-    """Fork: a reminder with its buttons, [(button id, title)]."""
+async def send_reminder(hass: HomeAssistant, rt: Runtime, to: str, text: str, buttons: list[tuple[str, str]]) -> str:
+    """Fork: a reminder with its buttons, [(button id, title)]. Returns the WhatsApp message id."""
     if len(text) > 1024:  # the limit of a message with buttons: the whole text first, then its beginning with buttons
         await send_text(hass, rt, to, text)
         text = text[:100] + "…"
-    await graph_post(hass, rt, {"recipient_type": "individual", "to": to, "type": "interactive", "interactive": {
+    answer = await graph_post(hass, rt, {"recipient_type": "individual", "to": to, "type": "interactive", "interactive": {
         "type": "button", "body": {"text": text}, "action": {"buttons": [
             {"type": "reply", "reply": {"id": bid, "title": title[:20]}} for bid, title in buttons]}}})
+    return str(((answer.get("messages") or [{}])[0]).get("id") or "")
+
+
+async def deliver_reminder(hass: HomeAssistant, rt: Runtime, to: str, text: str,
+                           buttons: list[tuple[str, str]]) -> str | None:
+    """Fork: WhatsApp, or else the person's Home Assistant app. Never a template: Meta may charge for it.
+
+    Returns the WhatsApp message id, or None when it went to the app. Raises NoInternet when neither is possible.
+    """
+    try:
+        # The whole 24 hours, not WINDOW_SECONDS: the answer to a daily reminder is almost 24 hours old at the next one.
+        if time.time() - rt.last_inbound.get(to, 0) < 24 * 3600:
+            return await send_reminder(hass, rt, to, text, buttons)
+        # Outside the window. The app's notify action hides a missing connection, so check it first.
+        await graph_call(hass, rt, "GET", str(rt.opt(CONF_PHONE_NUMBER_ID)), params={"fields": "id"})
+    except (ClientError, TimeoutError) as err:
+        raise NoInternet from err
+    except Exception as err:  # noqa: BLE001 - mostly Meta refusing: there is internet, and the app may work
+        _LOGGER.warning("WhatsApp: a reminder goes to the Home Assistant app instead: %s", err)
+    await reminder_to_phone(hass, rt, to, text)
+    return None
+
+
+async def reminder_to_phone(hass: HomeAssistant, rt: Runtime, to: str, text: str) -> None:
+    """Fork: a notification on the phone(s) of this person only, not copied back to WhatsApp."""
+    person = rt.senders.get(to)
+    phones = [s for s, p in phone_services_by_person(hass).items() if p == person] if person else []
+    if not phones:
+        _LOGGER.error("WhatsApp: a reminder is lost: %s has no phone with the Home Assistant app", person)
+    for service in phones:
+        context = Context()
+        rt.no_copy.append(context.id)
+        try:
+            await hass.services.async_call("notify", service, {"message": text}, blocking=True, context=context)
+        except Exception as err:  # noqa: BLE001 - the other phones still get it
+            _LOGGER.error("WhatsApp: a reminder could not be sent to %s: %s", service, err)
 
 
 async def _answer_reminder(hass: HomeAssistant, rt: Runtime, to: str, mid: str, answer: str) -> None:
@@ -435,7 +477,7 @@ def phone_services_by_person(hass: HomeAssistant) -> dict[str, str]:
 def _phone_copy_listener(hass: HomeAssistant):
     async def handle(event: Event) -> None:
         rt = hass.data.get(DOMAIN, {}).get("rt")
-        if rt is None:
+        if rt is None or event.context.id in rt.no_copy:
             return
         data = event.data.get("service_data") or {}
         message = str(data.get("message") or "").strip()
@@ -528,6 +570,8 @@ async def handle_payload(hass: HomeAssistant, rt: Runtime, data: dict) -> None:
             for st in value.get("statuses", []):
                 if st.get("status") == "failed":
                     _LOGGER.warning("WhatsApp delivery failed: %s", st.get("errors"))
+                    if rt.reminders is not None:  # fork
+                        await rt.reminders.async_undelivered(st.get("id"))
             for msg in value.get("messages", []):
                 try:
                     await handle_message(hass, rt, msg)

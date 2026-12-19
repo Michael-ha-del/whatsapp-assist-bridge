@@ -47,6 +47,11 @@ def check(mid: str) -> dict:
     return {"recipient_type": "individual", "to": SENDER, "type": "reaction", "reaction": {"message_id": mid, "emoji": "✅"}}
 
 
+def keep_window_open(hass) -> None:
+    """These tests are about the schedule; test_reminder_fallback.py is about the 24 hours."""
+    rt_of(hass).last_inbound[SENDER] = time.time() + 30 * 86400
+
+
 def book(hass):
     return rt_of(hass).reminders
 
@@ -119,6 +124,7 @@ async def test_voice_never_sets_a_reminder(home, sent):
 async def test_repeating(home, sent, freezer):
     await write(home, "כל א ג 800 ויטמין")
     sent.clear()
+    keep_window_open(home)
     await forward(home, freezer, hours=14, minutes=20)  # Sunday 08:00:20
     assert len(reminders_of(sent)) == 1
     await forward(home, freezer, days=1)  # Monday
@@ -154,6 +160,7 @@ async def test_late_after_a_restart(home, sent, freezer):
 async def test_repeating_missed_several_times_comes_once(home, sent, freezer):
     await write(home, "כל יום 800 ויטמין")
     sent.clear()
+    keep_window_open(home)
     await restart(home, freezer, days=3)  # Tuesday 17:40
     await started(home)
     assert reminders_of(sent) == ["📌 Reminder: ויטמין\n(late, it was due at 08:00)"]
@@ -164,16 +171,10 @@ async def test_repeating_missed_several_times_comes_once(home, sent, freezer):
 async def test_late_from_another_day_shows_the_date(home, sent, freezer):
     await write(home, "1800 כדור")
     sent.clear()
+    keep_window_open(home)
     await restart(home, freezer, days=2)
     await started(home)
     assert reminders_of(sent) == ["📌 Reminder: כדור\n(late, it was due at 12/12 18:00)"]
-
-
-async def test_never_a_template_outside_the_window(home, sent, freezer):
-    await write(home, "20/12 900 טסט")
-    sent.clear()
-    await forward(home, freezer, days=8)
-    assert [p["type"] for p in sent] == ["interactive"]
 
 
 async def test_removed_person_gets_nothing(home, sent, freezer):

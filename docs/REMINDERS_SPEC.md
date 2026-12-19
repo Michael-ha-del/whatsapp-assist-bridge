@@ -32,7 +32,7 @@ Order is always: (date or days) → time → text.
 | Voice notes | Always go to the AI agent, never to reminders. |
 | Recipient | Only the person who created the reminder. Each person sees and deletes only their own. |
 | Buttons | `בוצע`, `נודניק 10 דק'`, `טיימר`. |
-| בוצע | ✅ reaction, closes this occurrence. |
+| בוצע | ✅ reaction, closes this occurrence. Also cancels a snooze or timer that was set from the same message. |
 | נודניק | ✅ reaction, the same reminder again after 10 minutes. |
 | טיימר | Bot asks how many minutes; user writes e.g. `60`; ✅ reaction; same reminder again after 60 minutes. |
 | Snoozing a repeating reminder | Does not change its schedule. |

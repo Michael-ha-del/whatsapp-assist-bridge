@@ -27,7 +27,12 @@ MAX_MINUTES = 24 * 60  # the longest timer
 WAIT_SECONDS = 10 * 60  # how long a number is taken as the answer to "in how many minutes?"
 BUTTON_SECONDS = 7 * 24 * 3600  # how long the buttons of a reminder work
 BUTTON_PREFIX = "rem:"
+RETRY_SECONDS = (60, 120, 120, 120, 120, 3600)  # waits between the tries when there is no internet; then it gives up
 SET = "set"  # an answer that is only a ✅: it was done and stored
+
+
+class NoInternet(Exception):
+    """Nothing can be sent now: not to WhatsApp and not to the phone app."""
 
 
 @dataclass
@@ -39,6 +44,8 @@ class Reminder:
     due: float  # epoch seconds; for a repeating reminder: the next time
     days: list[int] | None = None  # 0 = Sunday .. 6 = Saturday; None = one time
     at: str | None = None  # "HH:MM", only for a repeating reminder
+    tries: int = 0  # how many times it could not be sent because there was no internet
+    first_due: float | None = None  # when it was due before those tries
 
     @classmethod
     def from_dict(cls, d: dict) -> "Reminder | None":
@@ -47,7 +54,8 @@ class Reminder:
             if days and not all(0 <= x <= 6 for x in days):
                 return None
             at = clock_time.fromisoformat(d["at"]).strftime("%H:%M") if days else None
-            return cls(str(d["id"]), str(d["sender"]), str(d["user_id"]), str(d["text"]), float(d["due"]), days, at)
+            return cls(str(d["id"]), str(d["sender"]), str(d["user_id"]), str(d["text"]), float(d["due"]), days, at,
+                       int(d.get("tries") or 0), float(d["first_due"]) if d.get("first_due") else None)
         except (KeyError, TypeError, ValueError):
             return None
 
@@ -60,7 +68,8 @@ class ReminderBook:
     """The reminders of one config entry."""
 
     def __init__(self, hass: HomeAssistant, entry_id: str, texts: Callable[[], dict[str, str]],
-                 send: Callable[[str, str, list[tuple[str, str]]], Awaitable[Any]],
+                 send: Callable[[str, str, list[tuple[str, str]]], Awaitable[str | None]],
+                 to_phone: Callable[[str, str], Awaitable[Any]],
                  allowed: Callable[[str, str], Awaitable[bool]]) -> None:
         self.hass = hass
         self.items: dict[str, Reminder] = {}
@@ -71,7 +80,10 @@ class ReminderBook:
         self.lists: dict[str, list[str]] = {}  # sender -> reminder ids in the order of the last list they got
         self._store: Store = Store(hass, 1, f"{DOMAIN}.{entry_id}.reminders")
         self._texts = texts
-        self._send = send  # (wa_id, text, [(button id, title)])
+        # (wa_id, text, [(button id, title)]) -> WhatsApp message id, or None when it went to the phone app instead.
+        # Raises NoInternet.
+        self._send = send
+        self._to_phone = to_phone  # (wa_id, text): the Home Assistant app of that person
         self._allowed = allowed  # (wa_id, user id) -> still an allowed sender, linked to that same user?
 
     async def async_load(self) -> None:
@@ -123,13 +135,17 @@ class ReminderBook:
         record = self.sent.get(token)
         if record is None or record["sender"] != sender or self._old(record, BUTTON_SECONDS):
             return self._texts()["button_expired"]
+        snoozed = record.get("next")  # the reminder that a snooze or timer of this message set
+        if snoozed and snoozed not in self.items:
+            return self._texts()["button_expired"]  # it came already: its own message has the buttons now
         if action == "timer":
             self.waiting[sender] = {"token": token, "time": dt_util.utcnow().timestamp()}
             await self._save()
             return self._texts()["remind_ask"]
         if action == "snooze":
             return await self._again(sender, user_id, token, SNOOZE_MINUTES)
-        self.sent.pop(token)  # done
+        self.sent.pop(token)  # done: also ends a snooze or timer that was set from this message
+        self._remove(snoozed)
         await self._save()
         return SET
 
@@ -152,9 +168,17 @@ class ReminderBook:
 
     async def _again(self, sender: str, user_id: str, token: str, minutes: int) -> str:
         """The same reminder once more in N minutes. A repeating reminder keeps its own schedule."""
-        record = self.sent.pop(token)
-        return await self._add(Reminder(secrets.token_hex(6), sender, user_id, record["text"],
+        record = self.sent[token]
+        self._remove(record.get("next"))  # a second snooze of the same message replaces the first one
+        record["next"] = secrets.token_hex(6)
+        return await self._add(Reminder(record["next"], sender, user_id, record["text"],
                                         dt_util.utcnow().timestamp() + minutes * 60))
+
+    @callback
+    def _remove(self, item_id: str | None) -> None:
+        self.items.pop(item_id, None)
+        if unsub := self._unsub.pop(item_id, None):
+            unsub()
 
     async def _add(self, item: Reminder) -> str:
         self.items[item.id] = item
@@ -179,9 +203,7 @@ class ReminderBook:
         item = self.items.get(shown[number - 1]) if 1 <= number <= len(shown) else None
         if item is None or item.sender != sender:
             return self._texts()["remind_no_number"].format(n=number)
-        self.items.pop(item.id)
-        if unsub := self._unsub.pop(item.id, None):
-            unsub()
+        self._remove(item.id)
         await self._save()
         return SET
 
@@ -239,23 +261,57 @@ class ReminderBook:
                 days, at = tuple(item.days), clock_time.fromisoformat(item.at)
                 due = reminders.last_due(days, at, due, now)  # only the latest one that was missed
                 following = reminders.next_due(days, at, now)
-            token, t = secrets.token_hex(6), self._texts()
-            self.sent[token] = {"sender": item.sender, "text": item.text, "time": now.timestamp()}
+            elif item.first_due:
+                due = dt_util.as_local(dt_util.utc_from_timestamp(item.first_due))
+            again = None  # when to try once more
             try:
-                await self._send(item.sender, self._text(item.text, due, now), [
-                    (f"{BUTTON_PREFIX}{a}:{token}", t[f"remind_btn_{a}"]) for a in ("done", "snooze", "timer")])
-            except Exception as err:  # noqa: BLE001
-                self.sent.pop(token, None)
-                _LOGGER.error("WhatsApp: a reminder could not be sent: %s", err)
+                await self._deliver(item, self._text(item.text, due, now), now)
+            except NoInternet:
+                if item.tries < len(RETRY_SECONDS):
+                    again = dt_util.utcnow().timestamp() + RETRY_SECONDS[item.tries]
+                else:
+                    _LOGGER.error("WhatsApp: no internet, a reminder was given up after %d tries", item.tries + 1)
             # Stored only now: after a crash while sending, a reminder comes twice rather than never.
-            if following is None:
-                self.items.pop(item_id, None)
-            elif item_id in self.items:
+            if item_id not in self.items:
+                pass  # deleted in the meantime
+            elif following is not None:
                 item.due = following.timestamp()
                 self._arm(item)
+                if again:  # the missed one is tried on its own, next to the schedule
+                    await self._add(Reminder(secrets.token_hex(6), item.sender, item.user_id, item.text, again,
+                                             tries=1, first_due=due.timestamp()))
+            elif again:
+                item.due, item.tries, item.first_due = again, item.tries + 1, due.timestamp()
+                self._arm(item)
+            else:
+                self.items.pop(item_id)
             await self._save()
         except Exception:  # noqa: BLE001
             _LOGGER.exception("WhatsApp: a reminder failed")
+
+    async def _deliver(self, item: Reminder, text: str, now: datetime) -> None:
+        token, t = secrets.token_hex(6), self._texts()
+        record = {"sender": item.sender, "text": item.text, "time": now.timestamp(), "message": text, "mid": None}
+        self.sent[token] = record
+        try:
+            record["mid"] = await self._send(item.sender, text, [
+                (f"{BUTTON_PREFIX}{a}:{token}", t[f"remind_btn_{a}"]) for a in ("done", "snooze", "timer")])
+        except NoInternet:
+            raise
+        except Exception as err:  # noqa: BLE001
+            _LOGGER.error("WhatsApp: a reminder could not be sent: %s", err)
+        finally:
+            if record["mid"] is None:  # not in WhatsApp, so it has no buttons
+                self.sent.pop(token, None)
+
+    async def async_undelivered(self, mid: str | None) -> None:
+        """WhatsApp accepted a message and reported later that it was not delivered: if it was a reminder, use the app."""
+        token = next((k for k, v in self.sent.items() if mid and v.get("mid") == mid), None)
+        if token is None:
+            return
+        record = self.sent.pop(token)  # so a second report of the same message does nothing
+        await self._save()
+        await self._to_phone(record["sender"], record["message"])
 
     def _text(self, text: str, due: datetime, now: datetime) -> str:
         t = self._texts()
