@@ -44,6 +44,7 @@ from .const import (
 )
 from .fallback import converse_with_fallback, is_read_only, summarize_actions
 from .messages import RESET_WORDS, texts
+from .reminder_book import SET, ReminderBook
 
 _LOGGER = logging.getLogger(__name__)
 PLATFORMS = [Platform.NOTIFY]
@@ -99,6 +100,7 @@ class Runtime:
     # The AI tools of the bridge (scheduling) only work for these, and act for that person.
     active: dict[str, tuple[str, str]] = field(default_factory=dict)
     scheduler: sched.Scheduler | None = None  # scheduled on/off actions
+    reminders: ReminderBook | None = None  # fork: reminders
 
     def touch(self, wa_id: str, when: float) -> None:
         self.last_inbound[wa_id] = when
@@ -143,6 +145,13 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     rt.scheduler = sched.Scheduler(hass, entry.entry_id, lambda: rt.t, report, still_allowed)
     await rt.scheduler.async_load()
     entry.async_on_unload(rt.scheduler.async_unload)
+
+    async def remind(to: str, text: str) -> None:  # fork: never a (paid) template, so not send_alert
+        await send_text(hass, rt, to, text)
+
+    rt.reminders = ReminderBook(hass, entry.entry_id, lambda: rt.t, remind, still_allowed)
+    await rt.reminders.async_load()
+    entry.async_on_unload(rt.reminders.async_unload)
     if not hass.data[DOMAIN].get("intents"):
         sched.async_register_legacy_intents(hass)
         hass.data[DOMAIN]["intents"] = True
@@ -256,7 +265,8 @@ async def _reload(hass: HomeAssistant, entry: ConfigEntry) -> None:
 
 async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
     """The integration was deleted: its saved data (who wrote when, pending schedules) goes too."""
-    for key in (f"{DOMAIN}.{entry.entry_id}", f"{DOMAIN}.{entry.entry_id}.scheduled"):
+    for key in (f"{DOMAIN}.{entry.entry_id}", f"{DOMAIN}.{entry.entry_id}.scheduled",
+                f"{DOMAIN}.{entry.entry_id}.reminders"):
         await Store(hass, 1, key).async_remove()
 
 
@@ -316,6 +326,12 @@ async def send_text(hass: HomeAssistant, rt: Runtime, to: str, text: str, reply_
         if reply_to and i == 0:
             payload["context"] = {"message_id": reply_to}
         await graph_post(hass, rt, payload)
+
+
+async def send_reaction(hass: HomeAssistant, rt: Runtime, to: str, message_id: str, emoji: str = "✅") -> None:
+    """Fork: an emoji on the person's own message, instead of an answer."""
+    await graph_post(hass, rt, {"recipient_type": "individual", "to": to, "type": "reaction",
+                                "reaction": {"message_id": message_id, "emoji": emoji}})
 
 
 def _one_line(text: str, limit: int = 900) -> str:
@@ -563,6 +579,15 @@ async def handle_message(hass: HomeAssistant, rt: Runtime, msg: dict) -> None:
         rt.sessions.pop(sender, None)
         await send_text(hass, rt, sender, t["new_chat"], reply_to=mid)
         return
+
+    if mtype == "text" and rt.reminders is not None:  # fork: typed reminders never reach the AI
+        answer = await rt.reminders.async_message(sender, user_id, text)
+        if answer == SET:
+            await send_reaction(hass, rt, sender, mid)
+            return
+        if answer:
+            await send_text(hass, rt, sender, answer, reply_to=mid)
+            return
 
     await mark_read_typing(hass, rt, mid)
     conv_id, last = rt.sessions.get(sender, (None, 0))

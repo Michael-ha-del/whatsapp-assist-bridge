@@ -111,6 +111,12 @@ TEXTS: dict[str, dict[str, str]] = {
         "sched_error_off": "⚠️ I could not turn off {name} as scheduled. Please check.",
         "sched_late": "(Carried out late: Home Assistant was not running at the scheduled time.)",
         "sched_missed_on": "⚠️ The scheduled turn-on of {name} at {time} was skipped: Home Assistant was not running at that time.",
+        "remind": "📌 Reminder: {text}",
+        "remind_late": "(late, it was due at {when})",
+        "remind_bad_time": "There is no such time, so no reminder was set. Write a time and then the text, for example:\n2002 pill",
+        "remind_bad_date": "There is no such date, so no reminder was set. Write day/month, a time and then the text, for example:\n1/2 900 car test",
+        "remind_bad_days": "One of the days is not valid, so no reminder was set. For example:\nכל א ג ה 800 vitamin",
+        "remind_past": "That time has already passed, so no reminder was set.",
     },
     "he": {
         "prompt": (
@@ -219,6 +225,12 @@ TEXTS: dict[str, dict[str, str]] = {
         "sched_error_off": "⚠️ לא הצלחתי לכבות את {name} כמתוזמן. כדאי לבדוק.",
         "sched_late": "(בוצע באיחור: הום אסיסטנט לא פעל בזמן המתוזמן.)",
         "sched_missed_on": "⚠️ ההדלקה המתוזמנת של {name} לשעה {time} לא בוצעה: הום אסיסטנט לא פעל באותו זמן.",
+        "remind": "📌 תזכורת: {text}",
+        "remind_late": "(באיחור, הייתה אמורה להגיע ב-{when})",
+        "remind_bad_time": "אין שעה כזאת, ולכן לא נקבעה תזכורת. כותבים שעה ואז טקסט, למשל:\n2002 כדור",
+        "remind_bad_date": "אין תאריך כזה, ולכן לא נקבעה תזכורת. כותבים יום/חודש, שעה ואז טקסט, למשל:\n1/2 900 טסט",
+        "remind_bad_days": "אחד הימים לא תקין, ולכן לא נקבעה תזכורת. כותבים ימים מ-א עד ו או ש, למשל:\nכל א ג ה 800 ויטמין",
+        "remind_past": "השעה כבר עברה, ולכן לא נקבעה תזכורת.",
     },
 }
 

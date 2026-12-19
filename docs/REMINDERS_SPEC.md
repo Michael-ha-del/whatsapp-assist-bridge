@@ -14,7 +14,7 @@ Order is always: (date or days) → time → text.
 |---|---|
 | `2002 כדור`, `800 כדור` | One time, next 20:02 / 08:00 (today, or tomorrow if the time has passed) |
 | `מחר 800 רופא` | One time, tomorrow |
-| `1/2 900 טסט` | One time, 1 February (day/month); next year if that moment has passed |
+| `1/2 900 טסט` | One time, 1 February (day/month); next year if that date has passed. Today with a time that has passed is an error |
 | `כל יום 2002 כדור` | Every day |
 | `כל א ג ה 800 ויטמין` | Every week on those days |
 | `תזכורות` | Numbered list of the sender's own reminders |
@@ -28,6 +28,7 @@ Order is always: (date or days) → time → text.
 | Time | 3 or 4 digits: `800` = 08:00, `2002` = 20:02. |
 | Confirmation | **Only a ✅ reaction** on the user's message. No text, also when the time has passed and it was set for tomorrow. |
 | Bad format (e.g. `2572 כדור`) | Nothing is set; short explanation as text. |
+| Time with a colon (`20:02 כדור`) | Not a reminder: goes to the AI agent. |
 | Voice notes | Always go to the AI agent, never to reminders. |
 | Recipient | Only the person who created the reminder. Each person sees and deletes only their own. |
 | Buttons | `בוצע`, `נודניק 10 דק'`, `טיימר`. |

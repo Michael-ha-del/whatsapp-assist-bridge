@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta, timezone
 
 DAY_LETTERS = "אבגדהוש"  # Sunday..Saturday
-BAD_TIME, BAD_DATE, BAD_DAYS = "bad_time", "bad_date", "bad_days"
+BAD_TIME, BAD_DATE, BAD_DAYS, PAST = "bad_time", "bad_date", "bad_days", "past"
 
 # direction marks that a phone may add around numbers in Hebrew text; they are invisible
 _MARKS = re.compile("[\u200e\u200f\u061c\u202a-\u202e\u2066-\u2069]")
@@ -46,7 +46,7 @@ class Delete:
 
 @dataclass(frozen=True)
 class Mistake:
-    reason: str  # BAD_TIME / BAD_DATE / BAD_DAYS
+    reason: str  # BAD_TIME / BAD_DATE / BAD_DAYS / PAST
 
 
 def parse(message: str, now: datetime) -> Once | Repeat | ListAll | Delete | Mistake | None:
@@ -67,7 +67,10 @@ def parse(message: str, now: datetime) -> Once | Repeat | ListAll | Delete | Mis
         if at is None:
             return Mistake(BAD_TIME)
         if m["day"]:
-            due = _on_date(int(m["day"]), int(m["month"]), at, now)
+            day, month = int(m["day"]), int(m["month"])
+            if (day, month) == (now.day, now.month) and not _after(_local(now.date(), at, now), now):
+                return Mistake(PAST)  # today, but the time has passed: not silently a year from now
+            due = _on_date(day, month, at, now)
             return Once(due, m["text"]) if due else Mistake(BAD_DATE)
         due = _local(now.date() + timedelta(days=1 if m["tomorrow"] else 0), at, now)
         if not _after(due, now):
@@ -83,6 +86,14 @@ def next_due(days: tuple[int, ...], at: time, after: datetime) -> datetime:
         if day.isoweekday() % 7 in days and _after(due := _local(day, at, after), after):
             return due
     raise ValueError("no days")
+
+
+def last_due(days: tuple[int, ...], at: time, first: datetime, now: datetime) -> datetime:
+    """The latest time up to `now` that a repeating reminder was due; `first` is one that has come already."""
+    due = first
+    while not _after(following := next_due(days, at, due), now):
+        due = following
+    return due
 
 
 def _clock(digits: str) -> time | None:
