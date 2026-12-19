@@ -25,7 +25,7 @@ Order is always: (date or days) → time → text.
 | Topic | Decision |
 |---|---|
 | One time or repeating | **One time always**, unless written explicitly with `כל יום` / `כל <days>`. Never inferred from the text. |
-| Time | 3 or 4 digits: `800` = 08:00, `2002` = 20:02. |
+| Time | 3 or 4 digits: `800` = 08:00, `2002` = 20:02. 2 digits are a whole hour: `21` = 21:00 (00 to 23; another number, such as `25 מעלות`, goes to the AI agent). |
 | Confirmation | **Only a ✅ reaction** on the user's message. No text, also when the time has passed and it was set for tomorrow. |
 | Bad format (e.g. `2572 כדור`) | Nothing is set; short explanation as text. |
 | Time with a colon (`20:02 כדור`) | Not a reminder: goes to the AI agent. |

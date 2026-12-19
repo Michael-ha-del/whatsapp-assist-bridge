@@ -15,7 +15,8 @@ BAD_TIME, BAD_DATE, BAD_DAYS, PAST = "bad_time", "bad_date", "bad_days", "past"
 
 # direction marks that a phone may add around numbers in Hebrew text; they are invisible
 _MARKS = re.compile("[\u200e\u200f\u061c\u202a-\u202e\u2066-\u2069]")
-_TAIL = r"(?P<time>\d{3,4})\s+(?P<text>\S.*)"
+# 2 digits are a whole hour (21 = 21:00); a number that is not an hour (25) is left to the AI
+_TAIL = r"(?P<time>\d{3,4}|[01]\d|2[0-3])\s+(?P<text>\S.*)"
 _ONCE = re.compile(rf"(?:(?P<tomorrow>מחר)\s+|(?P<day>\d{{1,2}})/(?P<month>\d{{1,2}})\s+)?{_TAIL}", re.DOTALL)
 _REPEAT = re.compile(rf"כל\s+(?P<days>יום|[א-ת](?:\s+[א-ת])*)\s+{_TAIL}", re.DOTALL)
 _DELETE = re.compile(r"מחק\s+(\d{1,4})")
@@ -97,7 +98,7 @@ def last_due(days: tuple[int, ...], at: time, first: datetime, now: datetime) ->
 
 
 def _clock(digits: str) -> time | None:
-    hour, minute = int(digits[:-2]), int(digits[-2:])
+    hour, minute = (int(digits), 0) if len(digits) == 2 else (int(digits[:-2]), int(digits[-2:]))
     return time(hour, minute) if hour <= 23 and minute <= 59 else None
 
 
