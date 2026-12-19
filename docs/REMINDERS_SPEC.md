@@ -1,6 +1,6 @@
-# Reminders — approved spec (19/12/2026, not built yet)
+# Reminders — approved spec (19/12/2026, built in 1.4.0.2)
 
-Status: **approved by Michael, not implemented.** Build exactly this; do not re-ask these decisions.
+Status: **approved by Michael and built** (fork version 1.4.0.2). Do not re-ask these decisions.
 Any design move that is not written here needs Michael's approval first.
 
 ## What it does
@@ -53,4 +53,4 @@ Order is always: (date or days) → time → text.
   `statuses` entry (`handle_payload` only logs it today): both must trigger the app fallback, once.
 - Reminders, pending snoozes and sent-button ids must survive a restart (`Store`). `rt.buttons` is memory only.
 - Use local time with DST handled by Home Assistant (`dt_util`).
-- Build on branch `reminders`; merge to `main` (what HACS installs) only after Michael approves.
+- A management screen in Home Assistant (view, add, edit, delete) was discussed and left for the future.
