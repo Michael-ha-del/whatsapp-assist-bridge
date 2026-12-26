@@ -31,9 +31,9 @@ from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.service import async_register_admin_service
 import homeassistant.helpers.config_validation as cv
 from homeassistant.helpers.storage import Store
-from homeassistant.util import slugify
+from homeassistant.util import dt as dt_util, slugify
 
-from . import api, extras, scheduler as sched, truth, voice
+from . import api, extras, scheduler as sched, shabbat, truth, voice
 from .const import (
     ACTION_ID_PREFIX, CONF_ACCESS_TOKEN, CONF_AGENT_ID, CONF_APP_SECRET, CONF_EXTRA_PROMPT, CONF_FALLBACK_AGENT_ID,
     CONF_GRAPH_VERSION, CONF_LANGUAGE, CONF_MIRROR_PHONE, CONF_PHONE_NUMBER_ID, CONF_SENDERS, CONF_SESSION_MINUTES,
@@ -665,6 +665,16 @@ async def handle_message(hass: HomeAssistant, rt: Runtime, msg: dict) -> None:
         answer = await rt.reminders.async_message(sender, user_id, text)
         if answer:
             await _answer_reminder(hass, rt, sender, mid, answer)
+            return
+
+    if subject := shabbat.parse(text):  # fork: Shabbat, holiday and fast times never reach the AI
+        who = person.split(".", 1)[1]
+        city = hass.states.get(f"input_select.shabbat_city_{who}")
+        if city is not None:  # a person without a city of their own (a guest): the AI answers
+            await mark_read_typing(hass, rt, mid)
+            cities, others = await hass.async_add_executor_job(shabbat.load, hass.config.config_dir)
+            await send_text(hass, rt, sender,
+                            shabbat.answer(subject, city.state, who, cities, others, dt_util.now()))
             return
 
     await mark_read_typing(hass, rt, mid)
