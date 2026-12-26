@@ -33,7 +33,7 @@ import homeassistant.helpers.config_validation as cv
 from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util, slugify
 
-from . import api, car, extras, scheduler as sched, shabbat, truth, voice
+from . import api, car, extras, manage, scheduler as sched, shabbat, truth, voice
 from .const import (
     ACTION_ID_PREFIX, CONF_ACCESS_TOKEN, CONF_AGENT_ID, CONF_APP_SECRET, CONF_EXTRA_PROMPT, CONF_FALLBACK_AGENT_ID,
     CONF_GRAPH_VERSION, CONF_LANGUAGE, CONF_MIRROR_PHONE, CONF_PHONE_NUMBER_ID, CONF_SENDERS, CONF_SESSION_MINUTES,
@@ -137,9 +137,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     saved = await rt.store.async_load() or {}
     rt.last_inbound.update({k: float(v) for k, v in (saved.get("last_inbound") or {}).items()})
 
-    async def report(to: str, text: str, urgent: bool = False) -> None:
+    async def report(to: str, text: str, urgent: bool = False, buttons: list | None = None) -> None:
         if to in rt.senders:  # never to a number that is not (or no longer) on the allowed list
-            await send_report(hass, rt, to, text, urgent)  # fork
+            await send_report(hass, rt, to, text, urgent, buttons or [])  # fork
 
     async def still_allowed(wa_id: str, user_id: str) -> bool:
         """For a scheduled action that is due: the same rule as for an incoming message, checked again."""
@@ -159,6 +159,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         action = str(event.data.get("action") or "")
         if action.startswith(BUTTON_PREFIX) and rt.reminders is not None:
             await rt.reminders.async_phone_action(action, event.data.get("reply_text"))
+        if action.startswith(sched.NOW_PREFIX) and rt.scheduler is not None:
+            await rt.scheduler.async_do_missed(action, None)
 
     rt.reminders = ReminderBook(hass, entry.entry_id, lambda: rt.t, remind, remind_phone, still_allowed)
     await rt.reminders.async_load()
@@ -377,7 +379,8 @@ async def deliver_reminder(hass: HomeAssistant, rt: Runtime, to: str, text: str,
     return None
 
 
-async def send_report(hass: HomeAssistant, rt: Runtime, to: str, text: str, urgent: bool) -> None:
+async def send_report(hass: HomeAssistant, rt: Runtime, to: str, text: str, urgent: bool,
+                      buttons: list[tuple[str, str]]) -> None:
     """Fork: what happened to a scheduled action. In WhatsApp, or else in the phone app; urgent = in both.
 
     Never a template: Meta may charge for it. Raises NoInternet when nothing can be sent now.
@@ -385,7 +388,10 @@ async def send_report(hass: HomeAssistant, rt: Runtime, to: str, text: str, urge
     in_whatsapp = False
     try:
         if time.time() - rt.last_inbound.get(to, 0) < 24 * 3600:
-            await send_text(hass, rt, to, text)
+            if buttons:
+                await send_reminder(hass, rt, to, text, buttons)
+            else:
+                await send_text(hass, rt, to, text)
             in_whatsapp = True
         else:  # the app's notify action hides a missing connection, so check it first
             await graph_call(hass, rt, "GET", str(rt.opt(CONF_PHONE_NUMBER_ID)), params={"fields": "id"})
@@ -394,7 +400,7 @@ async def send_report(hass: HomeAssistant, rt: Runtime, to: str, text: str, urge
     except Exception as err:  # noqa: BLE001 - mostly Meta refusing: there is internet, and the app may work
         _LOGGER.warning("WhatsApp: a report goes to the Home Assistant app instead: %s", err)
     if urgent or not in_whatsapp:
-        await reminder_to_phone(hass, rt, to, text, [])
+        await reminder_to_phone(hass, rt, to, text, buttons)
 
 
 async def reminder_to_phone(hass: HomeAssistant, rt: Runtime, to: str, text: str,
@@ -658,6 +664,9 @@ async def handle_message(hass: HomeAssistant, rt: Runtime, msg: dict) -> None:
         if bid.startswith(BUTTON_PREFIX) and rt.reminders is not None:  # fork
             await _answer_reminder(hass, rt, sender, mid, await rt.reminders.async_button(sender, user_id, bid))
             return
+        if bid.startswith(sched.NOW_PREFIX) and rt.scheduler is not None:  # fork
+            await send_text(hass, rt, sender, await rt.scheduler.async_do_missed(bid, sender), reply_to=mid)
+            return
         text = extras.confirm_reply_text(bid, t) or (  # fork: yes/no buttons -> plain yes/no
             (it.get("button_reply") or it.get("list_reply") or {}).get("title", "").strip())
     elif mtype == "audio" and rt.opt(CONF_VOICE, DEFAULT_VOICE):
@@ -687,6 +696,10 @@ async def handle_message(hass: HomeAssistant, rt: Runtime, msg: dict) -> None:
             await _answer_reminder(hass, rt, sender, mid, answer)
             return
 
+    if rt.scheduler is not None and (command := manage.parse(text)):  # fork: managing schedules never reaches the AI
+        await send_text(hass, rt, sender, await manage.async_answer(rt, sender, command), reply_to=mid)
+        return
+
     if subject := shabbat.parse(text):  # fork: Shabbat, holiday and fast times never reach the AI
         who = person.split(".", 1)[1]
         city = hass.states.get(f"input_select.shabbat_city_{who}")
@@ -705,7 +718,7 @@ async def handle_message(hass: HomeAssistant, rt: Runtime, msg: dict) -> None:
     rt.sessions[sender] = (conv_id, time.time())
     prompt = " ".join(p for p in (t["prompt"], t["prompt_voice"] if heard else "", t["prompt_schedule"],
                                   t["prompt_shutter"].format(time=dt_util.now().strftime("%H:%M")),  # fork
-                                  car.prompt(hass, t),  # fork
+                                  car.prompt(hass, t), t["prompt_more"],  # fork
                                   t["prompt_confirm"], t["prompt_location"],  # fork
                                   rt.opt(CONF_EXTRA_PROMPT)) if p).strip()
     before = {s.entity_id: s.state for s in hass.states.async_all()}  # for the truth check

@@ -25,7 +25,7 @@ from homeassistant.helpers.start import async_at_started
 from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
-from . import car, covers, schedule, truth
+from . import car, covers, home_ac, schedule, scripts, truth
 from .const import DOMAIN
 from .reminder_book import NoInternet
 
@@ -34,6 +34,8 @@ _LOGGER = logging.getLogger(__name__)
 VERIFY_WAIT = 3  # seconds, at most, for local devices to report their new state
 VERIFY_STEP = 0.5
 OVERDUE_WAIT = 30  # seconds after start before a job whose time passed while Home Assistant was down
+NOW_PREFIX = "sched:now:"  # fork: the button "do it now" on the report of an action that was missed
+OFFER_SECONDS = 24 * 3600  # how long that button works
 REPORT_RETRY = (60,) * 10 + (600,) * 143  # fork: waits between tries to send a report without internet, a day in all
 SLOW_DOMAINS = ("climate",)  # cloud ACs can take a minute: never claim "still on" for them
 
@@ -96,7 +98,7 @@ class Scheduler:
     """The pending jobs of one config entry."""
 
     def __init__(self, hass: HomeAssistant, entry_id: str, texts: Callable[[], dict[str, str]],
-                 notify: Callable[[str, str, bool], Awaitable[Any]],
+                 notify: Callable[[str, str, bool, list], Awaitable[Any]],
                  allowed: Callable[[str, str], Awaitable[bool]] | None = None) -> None:
         self.hass = hass
         self.jobs: dict[str, schedule.Job] = {}
@@ -104,9 +106,11 @@ class Scheduler:
         self._overdue: set[str] = set()  # fork: jobs whose time passed while Home Assistant was down
         self._store: Store = Store(hass, 1, f"{DOMAIN}.{entry_id}.scheduled")
         self._texts = texts
-        self._notify = notify  # (wa_id, text, urgent) -> sends the report; raises NoInternet when it cannot
+        self._notify = notify  # (wa_id, text, urgent, buttons) -> sends the report; raises NoInternet when it cannot
         self.running: dict[str, schedule.Job] = {}  # fork: started, not finished: a power cut now must be reported
         self.reports: dict[str, dict[str, Any]] = {}  # fork: reports that were not sent yet
+        self.offers: dict[str, dict[str, Any]] = {}  # fork: missed actions that a button can still carry out
+        self.listed: dict[str, list[str]] = {}  # fork: wa_id -> job ids of the numbered list they saw last
         self._closed = False
         self._allowed = allowed  # (wa_id, user id) -> still an allowed sender, linked to that same user?
 
@@ -119,6 +123,8 @@ class Scheduler:
                 if job.due <= time.time():
                     self._overdue.add(job.id)
                 self._arm(job)
+        self.offers = {k: v for k, v in (saved.get("offers") or {}).items()
+                       if isinstance(v, dict) and time.time() - v.get("at", 0) < OFFER_SECONDS}
         await self._load_unfinished(saved)
         if self.jobs:
             _LOGGER.info("WhatsApp: %d scheduled action(s) restored", len(self.jobs))
@@ -134,7 +140,7 @@ class Scheduler:
     async def _save(self) -> None:
         await self._store.async_save({"jobs": [j.as_dict() for j in self.jobs.values()],
                                       "running": [j.as_dict() for j in self.running.values()],
-                                      "reports": list(self.reports.values())})
+                                      "reports": list(self.reports.values()), "offers": self.offers})
 
     # ---- fork: nothing that was scheduled may disappear without a word, also after a power cut
 
@@ -165,9 +171,10 @@ class Scheduler:
 
             self._unsub["reports"] = async_at_started(self.hass, started)
 
-    def _add_report(self, to: str, text: str, urgent: bool) -> str:
+    def _add_report(self, to: str, text: str, urgent: bool, offer: str | None = None) -> str:
         report_id = secrets.token_hex(6)
-        self.reports[report_id] = {"id": report_id, "to": to, "text": text, "urgent": urgent, "tries": 0}
+        self.reports[report_id] = {"id": report_id, "to": to, "text": text, "urgent": urgent, "tries": 0,
+                                   "buttons": [[f"{NOW_PREFIX}{offer}", self._texts()["now_btn"]]] if offer else []}
         return report_id
 
     @callback
@@ -184,7 +191,8 @@ class Scheduler:
         if report is None:
             return
         try:
-            await self._notify(report["to"], report["text"], report["urgent"])
+            await self._notify(report["to"], report["text"], report["urgent"],
+                               [tuple(b) for b in report.get("buttons") or []])
         except NoInternet:
             if report["tries"] < len(REPORT_RETRY):
                 if not self._closed:
@@ -198,12 +206,17 @@ class Scheduler:
         if not self._closed:
             await self._save()
 
-    async def _finish(self, job: schedule.Job, text: str | None, urgent: bool) -> None:
+    async def _finish(self, job: schedule.Job, text: str | None, urgent: bool, offer: dict | None = None) -> None:
         """The action is over: forget it and send its report, through the setup that is active now."""
         rt = self.hass.data.get(DOMAIN, {}).get("rt")
         active = getattr(rt, "scheduler", None) or self
         active.running.pop(job.id, None)
-        report_id = active._add_report(job.sender, text, urgent) if text else None
+        report_id = None
+        if text:
+            if offer:
+                active.offers = {k: v for k, v in active.offers.items() if time.time() - v["at"] < OFFER_SECONDS}
+                active.offers[job.id] = offer
+            report_id = active._add_report(job.sender, text, urgent, job.id if offer else None)
         if not active._closed:
             await active._save()
         if report_id:
@@ -244,9 +257,10 @@ class Scheduler:
         """Returns True when it replaced an earlier job (same person, same action, same devices)."""
         replaced = False
         for old in list(self.jobs.values()):
-            if old.same_target(job):
-                self._disarm(old.id)
-                self.jobs.pop(old.id, None)
+            if old.id in self.jobs and old.same_target(job):
+                for gone in self.with_partner(old):  # fork: also the end of a request whose start is replaced
+                    self._disarm(gone.id)
+                    self.jobs.pop(gone.id, None)
                 replaced = True
         self.jobs[job.id] = job
         self._arm(job)
@@ -258,6 +272,38 @@ class Scheduler:
         """Fork: carry it out now, in the background, with the same report and safety as a scheduled one."""
         self.jobs[job.id] = job
         self.hass.async_create_task(self._run(job.id))
+
+    def with_partner(self, job: schedule.Job) -> list[schedule.Job]:
+        """Fork: the job, and when it is the start of "for a while" also its end (never the other way round)."""
+        return [job] + [j for j in self.jobs.values() if job.group and j.group == job.group and j.due > job.due]
+
+    async def async_shift(self, job: schedule.Job, due: float) -> list[schedule.Job]:
+        """Fork: move a job to another time, and the end of the same request with it."""
+        moved, delta = self.with_partner(job), due - job.due
+        for item in moved:
+            item.due += delta
+            self._arm(item)
+        await self._save()
+        return moved
+
+    async def async_do_missed(self, button_id: str, sender: str | None) -> str:
+        """Fork: the button "do it now". sender None = it came from the person's own phone app."""
+        t, offer_id = self._texts(), button_id.removeprefix(NOW_PREFIX)
+        offer = self.offers.get(offer_id)
+        job = schedule.Job.from_dict(offer["job"]) if offer else None
+        if (job is None or time.time() - offer["at"] > OFFER_SECONDS or (sender is not None and job.sender != sender)):
+            return t["now_gone"]
+        self.offers.pop(offer_id)
+        now, group = time.time(), secrets.token_hex(6)
+        job.id, job.due, job.created, job.group = secrets.token_hex(6), now, now, group
+        if offer.get("length"):  # "for 20 minutes" still means 20 minutes
+            await self.async_add(schedule.Job(
+                id=secrets.token_hex(6), sender=job.sender, user_id=job.user_id,
+                action=schedule.opposite(job.action) if job.action in schedule.ACTIONS else "turn_off",
+                entity_ids=list(job.entity_ids), names=list(job.names), due=now + offer["length"], created=now,
+                closing=job.action != "turn_off", group=group))
+        self.async_run_now(job)
+        return t["now_sending"].format(what=schedule.what_text(job.action, job.names, t))
 
     async def async_cancel(self, jobs: list[schedule.Job]) -> None:
         for job in jobs:
@@ -273,7 +319,14 @@ class Scheduler:
         self._overdue.discard(job_id)
         self.running[job.id] = job
         self._live().add(job.id)
-        text, urgent = None, False
+        text, urgent, offer = None, False, None
+        if schedule.late_decision(job.action, job.due, time.time(), overdue) == "skip":
+            offer = {"job": job.as_dict(), "at": time.time()}
+            for end in self.with_partner(job)[1:]:  # it never started, so there is nothing to end
+                offer["length"] = end.due - job.due
+                self._disarm(end.id)
+                self._overdue.discard(end.id)
+                self.jobs.pop(end.id, None)
         try:
             await self._save()  # first: a crash from here on must not repeat the action after the restart
             if self._allowed is not None and not await self._allowed(job.sender, job.user_id):
@@ -298,7 +351,7 @@ class Scheduler:
                     job.action, [(name, "error") for name in job.names], False, self._texts()), True
         finally:
             self._live().discard(job.id)
-            await self._finish(job, text, urgent)
+            await self._finish(job, text, urgent, offer)
 
     async def _carry_out(self, job: schedule.Job, overdue: bool = False) -> tuple[str, bool]:
         """(the report, urgent: it did not go as planned, so it is sent to the phone app too)."""
@@ -308,8 +361,9 @@ class Scheduler:
         position = schedule.position_of(job.action)
         if position is not None:
             results = await covers.async_move(self.hass, position, job.entity_ids, job.names, job.user_id)
-        elif schedule.kind_of(job.action) == "car":
-            results = await car.async_send(self.hass, job.action, job.entity_ids, job.names, job.user_id)
+        elif runner := {"car": car.async_send, "ac": home_ac.async_send, "script": scripts.async_send}.get(
+                schedule.kind_of(job.action) or ""):
+            results = await runner(self.hass, job.action, job.entity_ids, job.names, job.user_id)
         else:
             results = await self.async_switch(job.action, job.entity_ids, job.names, job.user_id)
         late = overdue or now - job.due > schedule.LATE_SECONDS
@@ -503,7 +557,8 @@ async def _schedule(hass: HomeAssistant, context: Context | None, args: dict[str
     # what happens later: the action itself (unless it starts now) and, for a limited time, its opposite
     steps = ([(action, start)] if start is not None else []) + (
         [(schedule.opposite(action), end)] if end is not None else [])
-    jobs = [schedule.Job(id=secrets.token_hex(6), sender=sender, user_id=user_id, action=act,
+    group = secrets.token_hex(6)  # fork
+    jobs = [schedule.Job(group=group, id=secrets.token_hex(6), sender=sender, user_id=user_id, action=act,
                          entity_ids=list(entity_ids), names=list(names), due=due.timestamp(), created=time.time(),
                          closing=action == "turn_on" and act == "turn_off")
             for act, due in steps]
@@ -541,6 +596,18 @@ async def _schedule(hass: HomeAssistant, context: Context | None, args: dict[str
         scheduled.append({"action": act, "devices": job.names, "time": when,
                           "minutes_from_now": round((due - now).total_seconds() / 60, 1)})
     return _ok("\n".join(lines), devices=names, scheduled=scheduled, replaced_earlier_schedule=replaced, **extra)
+
+
+async def async_book(rt: Any, job: schedule.Job, now: Any) -> dict:
+    """Fork: schedule one job and answer the AI."""
+    book: Scheduler = rt.scheduler
+    if (len(book.pending(job.sender)) >= schedule.MAX_PENDING
+            and not any(old.same_target(job) for old in book.jobs.values())):
+        return _fail("Too many actions are already scheduled. Cancel some first.")
+    replaced = await book.async_add(job)
+    when = schedule.when_text(dt_util.as_local(dt_util.utc_from_timestamp(job.due)), now, rt.t)
+    return _ok(schedule.set_text(job.action, job.names, when, rt.t), devices=job.names,
+               scheduled=[{"action": job.action, "devices": job.names, "time": when}], replaced_earlier_schedule=replaced)
 
 
 def _describe(rt: Any, jobs: list[schedule.Job]) -> list[tuple[str, list[str], str]]:
@@ -586,6 +653,7 @@ async def _cancel(hass: HomeAssistant, context: Context | None, args: dict[str, 
         jobs = found
     if not jobs:
         return _ok(rt.t["sched_cancel_none"], cancelled=[])
+    jobs = list({j.id: j for job in jobs for j in rt.scheduler.with_partner(job)}.values())  # fork: with their ends
     items = _describe(rt, jobs)
     await rt.scheduler.async_cancel(jobs)
     text = rt.t["sched_cancelled"] + "\n" + "\n".join(schedule.list_text(items, rt.t).split("\n")[1:])

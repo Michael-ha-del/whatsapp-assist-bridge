@@ -232,7 +232,7 @@ async def test_forwarded_audio_file_is_treated_like_a_voice_note(home, engine, m
 
 async def test_without_a_speech_to_text_engine_the_old_answer_stays(home, meta, decoded, agent, sent, caplog):
     await bridge.handle_message(home, rt_of(home), voice_note())
-    assert texts_of(sent) == ["For now I only understand text messages."]
+    assert texts_of(sent) == ["For now I only understand text and voice messages."]
     assert meta.calls == [] and agent.texts == []  # nothing was even downloaded
     assert "no speech-to-text engine" in caplog.text
 
@@ -240,7 +240,7 @@ async def test_without_a_speech_to_text_engine_the_old_answer_stays(home, meta, 
 async def test_voice_notes_switched_off(home, engine, meta, decoded, agent, sent):
     await set_options(home, **{CONF_VOICE: False})
     await bridge.handle_message(home, rt_of(home), voice_note())
-    assert texts_of(sent) == ["For now I only understand text messages."]
+    assert texts_of(sent) == ["For now I only understand text and voice messages."]
     assert meta.calls == [] and engine.heard == [] and agent.texts == []
 
 

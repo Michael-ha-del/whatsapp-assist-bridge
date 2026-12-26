@@ -50,7 +50,10 @@ def sent():
 
 
 def texts_of(payloads: list[dict]) -> list[str]:
-    return [p["text"]["body"] for p in payloads if p.get("type") == "text"]
+    """Fork: also the text of a report with a button."""
+    return [p["text"]["body"] if p["type"] == "text" else p["interactive"]["body"]["text"]
+            for p in payloads if p.get("type") == "text" or (p.get("type") == "interactive" and p["interactive"]["action"][
+                "buttons"][0]["reply"]["id"].startswith("sched:"))]
 
 
 @pytest.fixture

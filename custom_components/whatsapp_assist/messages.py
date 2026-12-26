@@ -121,7 +121,7 @@ TEXTS: dict[str, dict[str, str]] = {
         "sched_what_move": "moving {name} to {position}%",
         "sched_move_set": "Scheduled: {what}, {time}.",
         "sched_move_item": "{what}, {time}",
-        "sched_move_done": "⏰ Done as scheduled: {what}.",
+        "sched_move_done": "⏰ Done: {what}.",
         "sched_move_already": "⏰ It was time for {what}, but it was already there.",
         "sched_move_sent": "⏰ As scheduled, I sent the command: {what}.",
         "sched_move_failed": "⚠️ I tried as scheduled: {what}, but it did not reach that position. Please check.",
@@ -151,6 +151,33 @@ TEXTS: dict[str, dict[str, str]] = {
             "Seat heating without details = the driver's seat, high; say both in the question. With a later time include the "
             "clock time in the question, and after a yes pass at_time = that time. AC and seat heating together: one question, "
             "then one call for each. The car answers slowly: say that it was sent, not that it was done."
+        ),
+        # fork: scripts, home ACs with a mode or a temperature, and managing what is scheduled
+        "sched_what_script": "running {name}", "sched_what_ac": "turning on {name}: {detail}",
+        "ac_mode_cool": "cooling", "ac_mode_heat": "heating", "ac_mode_auto": "auto", "ac_mode_dry": "drying",
+        "ac_mode_fan_only": "fan", "ac_name": "{name} AC", "ac_word": "ac",
+        "sched_script_done": "⏰ Done: {what}.",
+        "sched_script_sent": "⏰ Started: {what}. It is still running.",
+        "sched_script_error": "⚠️ Failed: {what}. Please check.",
+        "sched_ac_done": "⏰ Done: {what}.",
+        "sched_ac_sent": "⏰ Sent: {what}. The AC has not confirmed yet.",
+        "sched_ac_failed": "⚠️ I tried: {what}, but the AC did not change to that. Please check.",
+        "sched_ac_error": "⚠️ Could not do: {what}. Please check.",
+        "manage_list": "⏰ Your schedules:",
+        "manage_help": "Cancel: בטל תזמון 1\nAnother time: שנה תזמון 1 ל-21:30\nLater: דחה תזמון 1 בחצי שעה",
+        "manage_bad": "I can only cancel a schedule or change its time. For anything else, cancel it and ask again.",
+        "manage_no_number": "There is no schedule number {n}. To see the list, write: מתוזמנים",
+        "manage_cancelled": "Cancelled:", "manage_changed": "Changed:",
+        "manage_bad_time": "That time is not possible, so nothing was changed. It must be later than now and at most 24 hours ahead.",
+        "now_btn": "Do it now", "now_gone": "That button was already used, or it is more than a day old.",
+        "now_sending": "Doing it now: {what}.",
+        "prompt_more": (
+            "Scripts: when the user wants to run a script (such as night mode) at a later time, use the ScheduleScript tool, never "
+            "the script's own tool, which runs it now. "
+            "Home ACs: when a request to turn on a home AC has a mode or a temperature and also a later time or a length, use "
+            "the ScheduleAC tool; without a mode and a temperature use ScheduleAction. For both, first ask for confirmation "
+            "with the clock time (and the mode and temperature), and after a yes pass at_time = that time. "
+            "When asked to change the time of something that is scheduled, tell the user to write מתוזמנים."
         ),
         "remind": "📌 Reminder: {text}",
         "remind_late": "(late, it was due at {when})",
@@ -286,7 +313,7 @@ TEXTS: dict[str, dict[str, str]] = {
         "sched_what_move": "הזזה של {name} ל-{position}%",
         "sched_move_set": "נקבע: {what}, {time}.",
         "sched_move_item": "{what}, {time}",
-        "sched_move_done": "⏰ בוצע כמתוזמן: {what}.",
+        "sched_move_done": "⏰ בוצע: {what}.",
         "sched_move_already": "⏰ הגיע הזמן ({what}), אבל לא היה צורך: כבר במקום.",
         "sched_move_sent": "⏰ כמתוזמן, שלחתי את הפקודה: {what}.",
         "sched_move_failed": "⚠️ ניסיתי כמתוזמן: {what}, אבל התריס לא הגיע למקום. כדאי לבדוק.",
@@ -316,6 +343,33 @@ TEXTS: dict[str, dict[str, str]] = {
             "חימום מושבים בלי פירוט = מושב הנהג בעוצמה גבוהה; ציין את שניהם בשאלה. אם נאמר זמן, כלול בשאלה את השעה, "
             "ואחרי כן העבר at_time = אותה שעה. מזגן וחימום יחד: שאלה אחת, ואז קריאה אחת לכל אחד. "
             "הרכב עונה לאט: כתוב שהפקודה נשלחה, לא שהיא בוצעה."
+        ),
+        # fork: scripts, home ACs with a mode or a temperature, and managing what is scheduled
+        "sched_what_script": "הפעלה של {name}", "sched_what_ac": "הדלקה של {name} על {detail}",
+        "ac_mode_cool": "קירור", "ac_mode_heat": "חימום", "ac_mode_auto": "אוטומטי", "ac_mode_dry": "ייבוש",
+        "ac_mode_fan_only": "אוורור", "ac_name": "מזגן {name}", "ac_word": "מזגן",
+        "sched_script_done": "⏰ בוצע: {what}.",
+        "sched_script_sent": "⏰ התחיל: {what}. עדיין פועל.",
+        "sched_script_error": "⚠️ נכשל: {what}. כדאי לבדוק.",
+        "sched_ac_done": "⏰ בוצע: {what}.",
+        "sched_ac_sent": "⏰ נשלח: {what}. המזגן עוד לא אישר.",
+        "sched_ac_failed": "⚠️ ניסיתי: {what}, אבל המזגן לא עבר למצב הזה. כדאי לבדוק.",
+        "sched_ac_error": "⚠️ לא הצלחתי לבצע: {what}. כדאי לבדוק.",
+        "manage_list": "⏰ התזמונים שלך:",
+        "manage_help": "לביטול: בטל תזמון 1\nלשעה אחרת: שנה תזמון 1 ל-21:30\nלדחייה: דחה תזמון 1 בחצי שעה",
+        "manage_bad": "אפשר רק לבטל תזמון או לשנות את השעה שלו. לשינוי אחר, בטל אותו ובקש מחדש.",
+        "manage_no_number": "אין תזמון מספר {n}. כדי לראות את הרשימה, כתוב: מתוזמנים",
+        "manage_cancelled": "ביטלתי:", "manage_changed": "עודכן:",
+        "manage_bad_time": "השעה הזאת לא אפשרית, ולכן לא שיניתי כלום. היא צריכה להיות אחרי עכשיו, ועד 24 שעות קדימה.",
+        "now_btn": "בצע עכשיו", "now_gone": "הכפתור כבר נוצל, או שעברה יותר מיממה.",
+        "now_sending": "מבצע עכשיו: {what}.",
+        "prompt_more": (
+            "סקריפטים: כשמבקשים להפעיל סקריפט (כמו מצב לילה) בשעה מאוחרת יותר, השתמש בכלי ScheduleScript, "
+            "ולעולם לא בכלי של הסקריפט עצמו, שמפעיל אותו עכשיו. "
+            "מזגנים בבית: כשבקשה להדליק מזגן בבית כוללת מצב או טמפרטורה וגם זמן מאוחר יותר או משך, השתמש בכלי ScheduleAC; "
+            "בלי מצב ובלי טמפרטורה השתמש ב-ScheduleAction. בשניהם בקש קודם אישור שכולל את השעה (ואת המצב והטמפרטורה), "
+            "ואחרי כן העבר at_time = אותה שעה. "
+            "כשמבקשים לשנות שעה של משהו שכבר מתוזמן, אמור למשתמש לכתוב: מתוזמנים."
         ),
         "remind": "📌 תזכורת: {text}",
         "remind_late": "(באיחור, הייתה אמורה להגיע ב-{when})",

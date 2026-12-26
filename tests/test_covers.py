@@ -65,7 +65,7 @@ async def test_close_in_an_hour_once(house, sent, freezer):  # noqa: F811
     assert house.calls == []
     await forward(house, freezer, minutes=1)
     assert house.calls == [(LIVING, 0, house.user_id)]
-    assert texts_of(sent) == ["⏰ Done as scheduled: closing וטרינה סלון."]
+    assert texts_of(sent) == ["⏰ Done: closing וטרינה סלון."]
     await forward(house, freezer, days=1)
     assert len(house.calls) == 1 and rt_of(house).scheduler.running == {} and rt_of(house).scheduler.reports == {}
 
@@ -172,7 +172,7 @@ async def test_outside_the_window_the_app_gets_the_report(house, sent, freezer, 
     await schedule_it(house, name="וטרינה סלון", position=0, delay_minutes=5)
     rt_of(house).last_inbound.clear()
     await forward(house, freezer, minutes=5, seconds=1)
-    assert sent == [] and messages(phones["alex"]) == ["⏰ Done as scheduled: closing וטרינה סלון."]
+    assert sent == [] and messages(phones["alex"]) == ["⏰ Done: closing וטרינה סלון."]
 
 
 async def test_the_ai_gets_the_tool_and_its_parameters(house):

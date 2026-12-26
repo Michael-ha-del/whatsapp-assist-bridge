@@ -5,11 +5,12 @@ Status: approved by Michael. Do not re-ask these decisions. Any design move that
 ## Chapters
 1. **Shutters, and reports after a power cut** — built in 1.4.0.6 (`covers.py`, hooks in `scheduler.py`).
 2. **The car: AC and seat heating, now or later** — built in 1.4.0.7 (`car.py`).
-3. **Scripts** — not built. Any script that is exposed to Assist can be scheduled: night mode
-   (`script.1791403244043`) first. The report only says that it was started.
-4. **Managing** — not built. Without the AI: `מתוזמנים` (numbered list), `בטל תזמון 2`, `שנה תזמון 2 ל-21:30`,
-   `דחה תזמון 2 בחצי שעה`; and a "בצע עכשיו" button on the message about an action that was missed.
-5. Later: a home AC with a temperature and a mode.
+3. **Scripts** — built in 1.4.0.8 (`scripts.py`). Scripts that are exposed to Assist and need no input, night mode
+   (`script.1791403244043`) first. The report says that the script ran without an error, not what the devices did.
+4. **Home AC with a mode and a temperature**, later or for a while — built in 1.4.0.8 (`home_ac.py`).
+5. **Managing** — built in 1.4.0.8 (`manage.py`), without the AI: `מתוזמנים` (numbered list), `בטל תזמון 2`,
+   `שנה תזמון 2 ל-21:30`, `דחה תזמון 2 בחצי שעה` (or `הקדם`). "On for 20 minutes" is moved and cancelled together with its
+   end. A report about a missed action has a "בצע עכשיו" button, in WhatsApp and in the app, for a day and once.
 
 ## Decisions
 | Topic | Decision |
@@ -27,6 +28,10 @@ Status: approved by Michael. Do not re-ask these decisions. Any design move that
 | Who | Each person sees and cancels only their own. |
 | Which covers | Shutters, blinds, shades and curtains exposed to Assist. Never a gate or a garage door. |
 | Nehora gate | Opening only, now only (`scene.open_nehora`), the usual confirmation. No lock in code, not scheduled. |
+
+## New devices
+Never exposed automatically (decided 26/12/2026). For every new device in Home Assistant, offer Michael what to expose to the
+bot and what not, and which scenarios become possible; expose only after he approves.
 
 ## The car (26/12/2026)
 | Topic | Decision |

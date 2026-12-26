@@ -211,3 +211,27 @@ def tools() -> list:
             return ToolResult(data=data, error=not data.get("success"))
 
     return [ScheduleShutterTool()]
+
+
+def make_tool(short_name: str, tool_title: str, about: str, fields: dict, run: Any) -> Any:
+    """A tool of the bridge for llm.py. run(hass, context, args, assistant) -> the answer for the AI."""
+    import probatio  # noqa: PLC0415
+
+    from homeassistant.helpers.llm import LLMContext, Tool, ToolInput, ToolResult  # noqa: PLC0415
+
+    class BridgeTool(Tool):
+        name = f"whatsapp_assist__{short_name}"
+        title = tool_title
+        description = about
+        integration = "whatsapp_assist"
+        parameters = probatio.Schema(fields)
+
+        async def async_call(self, hass: HomeAssistant, tool_input: ToolInput, llm_context: LLMContext) -> ToolResult:
+            try:
+                args = self.parameters(dict(tool_input.tool_args or {}))
+            except Exception as err:  # noqa: BLE001 - tell the AI what was wrong instead of failing the whole turn
+                return ToolResult(data={"success": False, "error": f"Invalid arguments: {err}"}, error=True)
+            data = await run(hass, llm_context.context, args, llm_context.assistant)
+            return ToolResult(data=data, error=not data.get("success"))
+
+    return BridgeTool()

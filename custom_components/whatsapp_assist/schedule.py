@@ -47,18 +47,20 @@ class Job:
     due: float  # epoch seconds
     created: float
     closing: bool = False  # the turn-off that ends a "turn on for a while" request of the same person
+    group: str = ""  # fork: the same for the start and the end of one request, so that they move and go together
 
     def as_dict(self) -> dict:
         return {"id": self.id, "sender": self.sender, "user_id": self.user_id, "action": self.action,
                 "entity_ids": list(self.entity_ids), "names": list(self.names), "due": self.due, "created": self.created,
-                "closing": self.closing}
+                "closing": self.closing, "group": self.group}
 
     @classmethod
     def from_dict(cls, d: dict) -> "Job | None":
         try:
             job = cls(id=str(d["id"]), sender=str(d["sender"]), user_id=str(d["user_id"]), action=str(d["action"]),
                       entity_ids=[str(e) for e in d["entity_ids"]], names=[str(n) for n in d["names"]],
-                      due=float(d["due"]), created=float(d.get("created", 0)), closing=d.get("closing") is True)
+                      due=float(d["due"]), created=float(d.get("created", 0)), closing=d.get("closing") is True,
+                      group=str(d.get("group") or ""))
         except (KeyError, TypeError, ValueError):
             return None
         if (job.action not in ACTIONS and kind_of(job.action) is None) or not job.entity_ids or len(job.names) != len(job.entity_ids):
@@ -80,12 +82,18 @@ def position_of(action: str) -> int | None:
 
 
 _CAR = re.compile(r"car:(?:ac:(?P<temp>\d{2})|(?P<ac_off>ac_off)|seat:(?P<level>high|low|off))")
+_AC = re.compile(r"ac:(?P<mode>cool|heat|auto|dry|fan_only)?:(?P<temp>\d{1,2}(?:\.5)?)?")
+SCRIPT = "script:run"
 
 
 def kind_of(action: str) -> str | None:
-    """Fork: which texts an action uses: "move" (a shutter), "car", or None for on/off."""
+    """Fork: which texts an action uses: "move" (a shutter), "car", "ac" (at home), "script", or None for on/off."""
     if position_of(action) is not None:
         return "move"
+    if action == SCRIPT:
+        return "script"
+    if (ac := _AC.fullmatch(action)) and (ac["mode"] or ac["temp"]):
+        return "ac"
     return "car" if _CAR.fullmatch(action) else None
 
 
@@ -244,6 +252,12 @@ def what_text(action: str, names: list[str], t: dict[str, str]) -> str:
     if car := _CAR.fullmatch(action):
         kind = "car_ac_on" if car["temp"] else "car_ac_off" if car["ac_off"] else f"seat_{car['level']}"
         return t[f"sched_what_{kind}"].format(name=", ".join(names), temp=car["temp"])
+    if action == SCRIPT:
+        return t["sched_what_script"].format(name=", ".join(names))
+    if ac := _AC.fullmatch(action):
+        words = [t[f"ac_mode_{ac['mode']}"]] if ac["mode"] else []
+        return t["sched_what_ac"].format(name=", ".join(names),
+                                         detail=" ".join(words + ([f"{ac['temp']}°"] if ac["temp"] else [])))
     position = position_of(action)
     kind = action if position is None else {0: "close", 100: "open"}.get(position, "move")
     return t[f"sched_what_{kind}"].format(name=", ".join(names), position=position)
