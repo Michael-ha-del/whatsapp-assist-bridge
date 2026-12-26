@@ -20,19 +20,21 @@ from typing import Any, Awaitable, Callable
 from homeassistant.components.homeassistant.exposed_entities import async_should_expose
 from homeassistant.core import Context, HomeAssistant, State, callback
 from homeassistant.helpers import entity_registry as er, intent
-from homeassistant.helpers.event import async_track_point_in_utc_time
+from homeassistant.helpers.event import async_call_later, async_track_point_in_utc_time
 from homeassistant.helpers.start import async_at_started
 from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
-from . import schedule, truth
+from . import covers, schedule, truth
 from .const import DOMAIN
+from .reminder_book import NoInternet
 
 _LOGGER = logging.getLogger(__name__)
 
 VERIFY_WAIT = 3  # seconds, at most, for local devices to report their new state
 VERIFY_STEP = 0.5
 OVERDUE_WAIT = 30  # seconds after start before a job whose time passed while Home Assistant was down
+REPORT_RETRY = (60,) * 10 + (600,) * 143  # fork: waits between tries to send a report without internet, a day in all
 SLOW_DOMAINS = ("climate",)  # cloud ACs can take a minute: never claim "still on" for them
 
 SCHEDULE_DESCRIPTION = (
@@ -94,14 +96,18 @@ class Scheduler:
     """The pending jobs of one config entry."""
 
     def __init__(self, hass: HomeAssistant, entry_id: str, texts: Callable[[], dict[str, str]],
-                 notify: Callable[[str, str], Awaitable[Any]],
+                 notify: Callable[[str, str, bool], Awaitable[Any]],
                  allowed: Callable[[str, str], Awaitable[bool]] | None = None) -> None:
         self.hass = hass
         self.jobs: dict[str, schedule.Job] = {}
         self._unsub: dict[str, Callable[[], None]] = {}
+        self._overdue: set[str] = set()  # fork: jobs whose time passed while Home Assistant was down
         self._store: Store = Store(hass, 1, f"{DOMAIN}.{entry_id}.scheduled")
         self._texts = texts
-        self._notify = notify  # (wa_id, text) -> sends the WhatsApp report
+        self._notify = notify  # (wa_id, text, urgent) -> sends the report; raises NoInternet when it cannot
+        self.running: dict[str, schedule.Job] = {}  # fork: started, not finished: a power cut now must be reported
+        self.reports: dict[str, dict[str, Any]] = {}  # fork: reports that were not sent yet
+        self._closed = False
         self._allowed = allowed  # (wa_id, user id) -> still an allowed sender, linked to that same user?
 
     async def async_load(self) -> None:
@@ -110,19 +116,98 @@ class Scheduler:
             job = schedule.Job.from_dict(raw) if isinstance(raw, dict) else None
             if job is not None:
                 self.jobs[job.id] = job
+                if job.due <= time.time():
+                    self._overdue.add(job.id)
                 self._arm(job)
+        await self._load_unfinished(saved)
         if self.jobs:
             _LOGGER.info("WhatsApp: %d scheduled action(s) restored", len(self.jobs))
 
     @callback
     def async_unload(self) -> None:
         """Stop the timers. The jobs stay in storage and are armed again on the next setup."""
+        self._closed = True
         for unsub in self._unsub.values():
             unsub()
         self._unsub.clear()
 
     async def _save(self) -> None:
-        await self._store.async_save({"jobs": [j.as_dict() for j in self.jobs.values()]})
+        await self._store.async_save({"jobs": [j.as_dict() for j in self.jobs.values()],
+                                      "running": [j.as_dict() for j in self.running.values()],
+                                      "reports": list(self.reports.values())})
+
+    # ---- fork: nothing that was scheduled may disappear without a word, also after a power cut
+
+    def _live(self) -> set[str]:
+        """Jobs that are being carried out right now in this run of Home Assistant (also by an earlier setup)."""
+        return self.hass.data.setdefault(f"{DOMAIN}_running", set())
+
+    async def _load_unfinished(self, saved: dict) -> None:
+        for raw in saved.get("running") or []:
+            job = schedule.Job.from_dict(raw) if isinstance(raw, dict) else None
+            if job is None:
+                continue
+            if job.id in self._live():
+                self.running[job.id] = job  # only the integration was reloaded: it is still going on
+                continue
+            self._add_report(job.sender, self._texts()["sched_interrupted"].format(
+                what=schedule.what_text(job.action, job.names, self._texts()), time=_clock_of(job)), True)
+        for raw in saved.get("reports") or []:
+            if isinstance(raw, dict) and {"id", "to", "text"} <= raw.keys():
+                self.reports[raw["id"]] = {"urgent": True, **raw, "tries": 0}
+        if self.reports:
+            await self._save()
+
+            @callback
+            def started(_hass: HomeAssistant) -> None:
+                for report_id in self.reports:
+                    self._later(report_id, OVERDUE_WAIT)
+
+            self._unsub["reports"] = async_at_started(self.hass, started)
+
+    def _add_report(self, to: str, text: str, urgent: bool) -> str:
+        report_id = secrets.token_hex(6)
+        self.reports[report_id] = {"id": report_id, "to": to, "text": text, "urgent": urgent, "tries": 0}
+        return report_id
+
+    @callback
+    def _later(self, report_id: str, seconds: float) -> None:
+        @callback
+        def again(_now: Any) -> None:
+            self._unsub.pop(f"report {report_id}", None)
+            self.hass.async_create_task(self._send_report(report_id))
+
+        self._unsub[f"report {report_id}"] = async_call_later(self.hass, seconds, again)
+
+    async def _send_report(self, report_id: str) -> None:
+        report = self.reports.get(report_id)
+        if report is None:
+            return
+        try:
+            await self._notify(report["to"], report["text"], report["urgent"])
+        except NoInternet:
+            if report["tries"] < len(REPORT_RETRY):
+                if not self._closed:
+                    self._later(report_id, REPORT_RETRY[report["tries"]])
+                report["tries"] += 1
+                return
+            _LOGGER.error("WhatsApp: a report could not be sent for a day and is dropped: %s", report["text"])
+        except Exception:  # noqa: BLE001
+            _LOGGER.exception("WhatsApp: a report could not be sent: %s", report["text"])
+        self.reports.pop(report_id, None)
+        if not self._closed:
+            await self._save()
+
+    async def _finish(self, job: schedule.Job, text: str | None, urgent: bool) -> None:
+        """The action is over: forget it and send its report, through the setup that is active now."""
+        rt = self.hass.data.get(DOMAIN, {}).get("rt")
+        active = getattr(rt, "scheduler", None) or self
+        active.running.pop(job.id, None)
+        report_id = active._add_report(job.sender, text, urgent) if text else None
+        if not active._closed:
+            await active._save()
+        if report_id:
+            await active._send_report(report_id)
 
     @callback
     def _disarm(self, job_id: str) -> None:
@@ -178,6 +263,11 @@ class Scheduler:
         job = self.jobs.pop(job_id, None)
         if job is None:
             return
+        overdue = job_id in self._overdue
+        self._overdue.discard(job_id)
+        self.running[job.id] = job
+        self._live().add(job.id)
+        text, urgent = None, False
         try:
             await self._save()  # first: a crash from here on must not repeat the action after the restart
             if self._allowed is not None and not await self._allowed(job.sender, job.user_id):
@@ -189,23 +279,34 @@ class Scheduler:
                     _LOGGER.warning("WhatsApp: scheduled %s of %s dropped: the person who asked is no longer an "
                                     "allowed sender", job.action, job.entity_ids)
                     return
-                text = await self._carry_out(job)
+                silent, _ = await self._carry_out(job, overdue)
                 _LOGGER.warning("WhatsApp scheduled %s of %s, asked by a person who is no longer an allowed "
-                                "sender (no report sent): %s", job.action, job.entity_ids, text.replace("\n", " | "))
+                                "sender (no report sent): %s", job.action, job.entity_ids, silent.replace("\n", " | "))
                 return
-            text = await self._carry_out(job)
+            text, urgent = await self._carry_out(job, overdue)
             _LOGGER.info("WhatsApp scheduled %s of %s: %s", job.action, job.entity_ids, text.replace("\n", " | "))
-            await self._notify(job.sender, text)
         except Exception:  # noqa: BLE001
             _LOGGER.exception("WhatsApp: scheduled %s of %s failed", job.action, job.entity_ids)
+            if text is None:
+                text, urgent = schedule.outcome_text(
+                    job.action, [(name, "error") for name in job.names], False, self._texts()), True
+        finally:
+            self._live().discard(job.id)
+            await self._finish(job, text, urgent)
 
-    async def _carry_out(self, job: schedule.Job) -> str:
+    async def _carry_out(self, job: schedule.Job, overdue: bool = False) -> tuple[str, bool]:
+        """(the report, urgent: it did not go as planned, so it is sent to the phone app too)."""
         t, now = self._texts(), time.time()
-        if schedule.late_decision(job.action, job.due, now) == "skip":
-            clock = dt_util.as_local(dt_util.utc_from_timestamp(job.due)).strftime("%H:%M")
-            return schedule.missed_text(job.names, clock, t)
-        results = await self.async_switch(job.action, job.entity_ids, job.names, job.user_id)
-        return schedule.outcome_text(job.action, results, now - job.due > schedule.LATE_SECONDS, t)
+        if schedule.late_decision(job.action, job.due, now, overdue) == "skip":
+            return schedule.missed_text(job.names, _clock_of(job), t, job.action), True
+        position = schedule.position_of(job.action)
+        if position is not None:
+            results = await covers.async_move(self.hass, position, job.entity_ids, job.names, job.user_id)
+        else:
+            results = await self.async_switch(job.action, job.entity_ids, job.names, job.user_id)
+        late = overdue or now - job.due > schedule.LATE_SECONDS
+        return (schedule.outcome_text(job.action, results, late, t),
+                late or any(o in ("failed", "error") for _, o in results))
 
     async def async_switch(self, action: str, entity_ids: list[str], names: list[str],
                            user_id: str) -> list[tuple[str, str]]:
@@ -242,6 +343,10 @@ class Scheduler:
 
 
 # ---------------------------------------------------------------- the logic of the AI tools
+
+
+def _clock_of(job: schedule.Job) -> str:
+    return dt_util.as_local(dt_util.utc_from_timestamp(job.due)).strftime("%H:%M")
 
 
 def _fail(message: str) -> dict:
@@ -462,7 +567,7 @@ async def _cancel(hass: HomeAssistant, context: Context | None, args: dict[str, 
     name = _clean(args.get("name"))
     if name:
         states, _ = _match(hass, name, None, None, assistant)
-        ids = {s.entity_id for s in states}
+        ids = {s.entity_id for s in states} | {s.entity_id for s in covers.match(hass, name, assistant)[0]}
         wanted = name.casefold()
         jobs = [j for j in jobs if ids & set(j.entity_ids) or any(wanted == n.casefold() for n in j.names)]
     if not jobs:

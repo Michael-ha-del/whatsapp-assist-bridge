@@ -115,6 +115,26 @@ TEXTS: dict[str, dict[str, str]] = {
         "sched_error_off": "⚠️ I could not turn off {name} as scheduled. Please check.",
         "sched_late": "(Carried out late: Home Assistant was not running at the scheduled time.)",
         "sched_missed_on": "⚠️ The scheduled turn-on of {name} at {time} was skipped: Home Assistant was not running at that time.",
+        # fork: shutters, and reports of what a power cut stopped
+        "sched_what_turn_on": "turning on {name}", "sched_what_turn_off": "turning off {name}",
+        "sched_what_close": "closing {name}", "sched_what_open": "opening {name}",
+        "sched_what_move": "moving {name} to {position}%",
+        "sched_move_set": "Scheduled: {what}, {time}.",
+        "sched_move_item": "{what}, {time}",
+        "sched_move_done": "⏰ Done as scheduled: {what}.",
+        "sched_move_already": "⏰ It was time for {what}, but it was already there.",
+        "sched_move_sent": "⏰ As scheduled, I sent the command: {what}.",
+        "sched_move_failed": "⚠️ I tried as scheduled: {what}, but it did not reach that position. Please check.",
+        "sched_move_error": "⚠️ Could not do as scheduled: {what}. Please check.",
+        "sched_move_missed": "⚠️ Not done: {what}, scheduled for {time}. Home Assistant was not running at that time.",
+        "sched_interrupted": "⚠️ Home Assistant stopped in the middle of: {what}, scheduled for {time}. It may not have been completed. Please check.",
+        "prompt_shutter": (
+            "It is now {time}. When a request to open, close or move a shutter includes a time, use the ScheduleShutter "
+            "tool, never the tools that move it now. First work out the clock time and ask for confirmation with it, "
+            "for example: Close the living room shutter at 19:07? After a yes, call the tool once with at_time = the time you "
+            "asked about. Close or lower without a percentage = position 0, open or raise = position 100. "
+            "Shutters are scheduled once only, up to 24 hours ahead; there is no end time and no opposite action."
+        ),
         "remind": "📌 Reminder: {text}",
         "remind_late": "(late, it was due at {when})",
         "remind_bad_time": "There is no such time, so no reminder was set. Write a time and then the text, for example:\n2002 pill",
@@ -243,6 +263,26 @@ TEXTS: dict[str, dict[str, str]] = {
         "sched_error_off": "⚠️ לא הצלחתי לכבות את {name} כמתוזמן. כדאי לבדוק.",
         "sched_late": "(בוצע באיחור: הום אסיסטנט לא פעל בזמן המתוזמן.)",
         "sched_missed_on": "⚠️ ההדלקה המתוזמנת של {name} לשעה {time} לא בוצעה: הום אסיסטנט לא פעל באותו זמן.",
+        # fork: shutters, and reports of what a power cut stopped
+        "sched_what_turn_on": "הדלקה של {name}", "sched_what_turn_off": "כיבוי של {name}",
+        "sched_what_close": "סגירה של {name}", "sched_what_open": "פתיחה של {name}",
+        "sched_what_move": "הזזה של {name} ל-{position}%",
+        "sched_move_set": "נקבע: {what}, {time}.",
+        "sched_move_item": "{what}, {time}",
+        "sched_move_done": "⏰ בוצע כמתוזמן: {what}.",
+        "sched_move_already": "⏰ הגיע הזמן ({what}), אבל לא היה צורך: כבר במקום.",
+        "sched_move_sent": "⏰ כמתוזמן, שלחתי את הפקודה: {what}.",
+        "sched_move_failed": "⚠️ ניסיתי כמתוזמן: {what}, אבל התריס לא הגיע למקום. כדאי לבדוק.",
+        "sched_move_error": "⚠️ לא הצלחתי לבצע כמתוזמן: {what}. כדאי לבדוק.",
+        "sched_move_missed": "⚠️ לא בוצע: {what}, שנקבע ל-{time}. הום אסיסטנט לא פעל באותו זמן.",
+        "sched_interrupted": "⚠️ הום אסיסטנט נכבה באמצע: {what}, שנקבע ל-{time}. ייתכן שלא הושלם. כדאי לבדוק.",
+        "prompt_shutter": (
+            "השעה עכשיו {time}. כשבקשה לפתוח, לסגור או להזיז תריס כוללת זמן, השתמש בכלי ScheduleShutter, "
+            "ולעולם לא בכלים שמזיזים אותו עכשיו. קודם חשב את השעה ובקש אישור שכולל אותה, למשל: "
+            "האם לסגור את תריס סלון ב-19:07? אחרי כן, קרא לכלי פעם אחת עם at_time = השעה ששאלת עליה. "
+            "לסגור או להוריד בלי אחוז = position 0, לפתוח או להרים = position 100. "
+            "תריסים מתוזמנים פעם אחת בלבד, עד 24 שעות קדימה; אין שעת סיום ואין פעולה הפוכה."
+        ),
         "remind": "📌 תזכורת: {text}",
         "remind_late": "(באיחור, הייתה אמורה להגיע ב-{when})",
         "remind_bad_time": "אין שעה כזאת, ולכן לא נקבעה תזכורת. כותבים שעה ואז טקסט, למשל:\n2002 כדור",

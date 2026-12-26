@@ -27,7 +27,8 @@ MAX_DELAY_MINUTES = 24 * 60
 MAX_PENDING = 20  # per person
 MAX_TARGETS = 20  # devices in one job
 LATE_SECONDS = 5 * 60  # later than this (Home Assistant was down): say so in the report
-LATE_ON_SKIP_SECONDS = 15 * 60  # a turn-on this late is skipped; a turn-off is always carried out
+LATE_ON_SKIP_SECONDS = 60  # fork: anything but a turn-off is never carried out late; a turn-off always is
+MOVE = "position:"  # fork: the action of a shutter job, "position:0" (closed) .. "position:100" (open)
 
 
 class ScheduleError(ValueError):
@@ -59,13 +60,19 @@ class Job:
                       due=float(d["due"]), created=float(d.get("created", 0)), closing=d.get("closing") is True)
         except (KeyError, TypeError, ValueError):
             return None
-        if job.action not in ACTIONS or not job.entity_ids or len(job.names) != len(job.entity_ids):
+        if (job.action not in ACTIONS and position_of(job.action) is None) or not job.entity_ids or len(job.names) != len(job.entity_ids):
             return None
         return job
 
     def same_target(self, other: "Job") -> bool:
         return (self.sender == other.sender and self.action == other.action
                 and set(self.entity_ids) == set(other.entity_ids))
+
+
+def position_of(action: str) -> int | None:
+    """Fork: the target position of a shutter job, None for on/off."""
+    digits = action[len(MOVE):] if action.startswith(MOVE) else ""
+    return int(digits) if digits.isdecimal() and int(digits) <= 100 else None
 
 
 def parse_when(delay_minutes: object, at_time: object, now: datetime) -> datetime:
@@ -202,9 +209,12 @@ def plan(delay_minutes: object, at_time: object, for_minutes: object, until_time
     return start, ((start or now) + timedelta(minutes=length) if length is not None else None)
 
 
-def late_decision(action: str, due: float, now: float) -> str:
-    """'run' or 'skip' for a job whose time has come (possibly long ago, when Home Assistant was down)."""
-    if action == "turn_on" and now - due > LATE_ON_SKIP_SECONDS:
+def late_decision(action: str, due: float, now: float, overdue: bool = False) -> str:
+    """'run' or 'skip' for a job whose time has come (possibly long ago, when Home Assistant was down).
+
+    overdue: its time passed while Home Assistant was down, even if only a moment ago (fork).
+    """
+    if action != "turn_off" and (overdue or now - due > LATE_ON_SKIP_SECONDS):
         return "skip"
     return "run"
 
@@ -215,7 +225,16 @@ def when_text(due: datetime, now: datetime, t: dict[str, str]) -> str:
     return clock if due.date() == now.date() else t["sched_tomorrow"].format(time=clock)
 
 
+def what_text(action: str, names: list[str], t: dict[str, str]) -> str:
+    """Fork: the action in words, for example "closing the living room shutter"."""
+    position = position_of(action)
+    kind = action if position is None else {0: "close", 100: "open"}.get(position, "move")
+    return t[f"sched_what_{kind}"].format(name=", ".join(names), position=position)
+
+
 def set_text(action: str, names: list[str], when: str, t: dict[str, str]) -> str:
+    if position_of(action) is not None:
+        return t["sched_move_set"].format(what=what_text(action, names, t), time=when)
     key = "sched_set_on" if action == "turn_on" else "sched_set_off"
     return t[key].format(name=", ".join(names), time=when)
 
@@ -224,7 +243,8 @@ def list_text(jobs: list[tuple[str, list[str], str]], t: dict[str, str]) -> str:
     """jobs = [(action, names, when text)]."""
     if not jobs:
         return t["sched_none"]
-    lines = [t["sched_item_on" if a == "turn_on" else "sched_item_off"].format(name=", ".join(n), time=w)
+    lines = [t["sched_move_item"].format(what=what_text(a, n, t), time=w) if position_of(a) is not None else
+             t["sched_item_on" if a == "turn_on" else "sched_item_off"].format(name=", ".join(n), time=w)
              for a, n, w in jobs]
     return t["sched_list_head"] + "\n" + "\n".join(lines)
 
@@ -253,7 +273,9 @@ def outcome_text(action: str, results: list[tuple[str, str]], late: bool, t: dic
     for kind in ("done", "already", "sent", "failed", "error"):
         names = [n for n, o in results if o == kind]
         if names:
-            lines.append(t[f"sched_{kind}_{suffix}"].format(name=", ".join(names)))
+            lines.append(t[f"sched_move_{kind}"].format(what=what_text(action, names, t))
+                         if position_of(action) is not None else
+                         t[f"sched_{kind}_{suffix}"].format(name=", ".join(names)))
     if late and lines:
         lines.append(t["sched_late"])
     return "\n".join(lines)
@@ -277,5 +299,7 @@ def already_then_text(action: str, names: list[str], when: str, t: dict[str, str
     return t[key].format(name=", ".join(names), time=when)
 
 
-def missed_text(names: list[str], when: str, t: dict[str, str]) -> str:
+def missed_text(names: list[str], when: str, t: dict[str, str], action: str = "turn_on") -> str:
+    if position_of(action) is not None:
+        return t["sched_move_missed"].format(what=what_text(action, names, t), time=when)
     return t["sched_missed_on"].format(name=", ".join(names), time=when)

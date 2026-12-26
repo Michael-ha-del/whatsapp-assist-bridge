@@ -137,9 +137,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     saved = await rt.store.async_load() or {}
     rt.last_inbound.update({k: float(v) for k, v in (saved.get("last_inbound") or {}).items()})
 
-    async def report(to: str, text: str) -> None:
+    async def report(to: str, text: str, urgent: bool = False) -> None:
         if to in rt.senders:  # never to a number that is not (or no longer) on the allowed list
-            await send_alert(hass, rt, to, "", text)
+            await send_report(hass, rt, to, text, urgent)  # fork
 
     async def still_allowed(wa_id: str, user_id: str) -> bool:
         """For a scheduled action that is due: the same rule as for an incoming message, checked again."""
@@ -375,6 +375,26 @@ async def deliver_reminder(hass: HomeAssistant, rt: Runtime, to: str, text: str,
         _LOGGER.warning("WhatsApp: a reminder goes to the Home Assistant app instead: %s", err)
     await reminder_to_phone(hass, rt, to, text, buttons)
     return None
+
+
+async def send_report(hass: HomeAssistant, rt: Runtime, to: str, text: str, urgent: bool) -> None:
+    """Fork: what happened to a scheduled action. In WhatsApp, or else in the phone app; urgent = in both.
+
+    Never a template: Meta may charge for it. Raises NoInternet when nothing can be sent now.
+    """
+    in_whatsapp = False
+    try:
+        if time.time() - rt.last_inbound.get(to, 0) < 24 * 3600:
+            await send_text(hass, rt, to, text)
+            in_whatsapp = True
+        else:  # the app's notify action hides a missing connection, so check it first
+            await graph_call(hass, rt, "GET", str(rt.opt(CONF_PHONE_NUMBER_ID)), params={"fields": "id"})
+    except (ClientError, TimeoutError) as err:
+        raise NoInternet from err
+    except Exception as err:  # noqa: BLE001 - mostly Meta refusing: there is internet, and the app may work
+        _LOGGER.warning("WhatsApp: a report goes to the Home Assistant app instead: %s", err)
+    if urgent or not in_whatsapp:
+        await reminder_to_phone(hass, rt, to, text, [])
 
 
 async def reminder_to_phone(hass: HomeAssistant, rt: Runtime, to: str, text: str,
@@ -684,6 +704,7 @@ async def handle_message(hass: HomeAssistant, rt: Runtime, msg: dict) -> None:
         conv_id = f"wa-{hashlib.sha256(sender.encode()).hexdigest()[:8]}-{int(now)}"
     rt.sessions[sender] = (conv_id, time.time())
     prompt = " ".join(p for p in (t["prompt"], t["prompt_voice"] if heard else "", t["prompt_schedule"],
+                                  t["prompt_shutter"].format(time=dt_util.now().strftime("%H:%M")),  # fork
                                   t["prompt_confirm"], t["prompt_location"],  # fork
                                   rt.opt(CONF_EXTRA_PROMPT)) if p).strip()
     before = {s.entity_id: s.state for s in hass.states.async_all()}  # for the truth check

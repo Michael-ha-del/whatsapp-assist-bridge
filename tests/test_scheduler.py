@@ -661,14 +661,14 @@ async def test_deleting_the_integration_leaves_nothing_in_storage(hass_storage, 
     assert home.states.get(BOILER).state == "on" and sent == []  # the schedule went with the integration
 
 
-async def test_outside_the_24_hour_window_the_report_uses_the_template(home, sent, freezer):
+async def test_outside_the_24_hour_window_no_template_is_sent(home, sent, freezer):
+    """Fork: the report goes to the phone app (test_covers.py), never a template that Meta may charge for."""
     await turn(home, BOILER, True)
     await call(home, whatsapp_turn(home), "ScheduleAction", action="turn_off", name="Boiler", delay_minutes=5)
     rt_of(home).last_inbound.clear()  # as if the person last wrote more than a day ago
-    await forward(home, freezer, minutes=5, seconds=1)
-    assert home.states.get(BOILER).state == "off"
-    (payload,) = [p for p in sent if p.get("type") == "template"]
-    assert payload["template"]["components"][0]["parameters"][0]["text"] == "⏰ As scheduled, I turned off Boiler."
+    with patch.object(bridge, "graph_call", return_value={}):
+        await forward(home, freezer, minutes=5, seconds=1)
+    assert home.states.get(BOILER).state == "off" and sent == []
 
 
 async def test_jobs_survive_a_reload(home, sent, freezer):
