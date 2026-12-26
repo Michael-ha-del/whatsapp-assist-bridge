@@ -33,7 +33,7 @@ import homeassistant.helpers.config_validation as cv
 from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util, slugify
 
-from . import api, extras, scheduler as sched, shabbat, truth, voice
+from . import api, car, extras, scheduler as sched, shabbat, truth, voice
 from .const import (
     ACTION_ID_PREFIX, CONF_ACCESS_TOKEN, CONF_AGENT_ID, CONF_APP_SECRET, CONF_EXTRA_PROMPT, CONF_FALLBACK_AGENT_ID,
     CONF_GRAPH_VERSION, CONF_LANGUAGE, CONF_MIRROR_PHONE, CONF_PHONE_NUMBER_ID, CONF_SENDERS, CONF_SESSION_MINUTES,
@@ -705,6 +705,7 @@ async def handle_message(hass: HomeAssistant, rt: Runtime, msg: dict) -> None:
     rt.sessions[sender] = (conv_id, time.time())
     prompt = " ".join(p for p in (t["prompt"], t["prompt_voice"] if heard else "", t["prompt_schedule"],
                                   t["prompt_shutter"].format(time=dt_util.now().strftime("%H:%M")),  # fork
+                                  car.prompt(hass, t),  # fork
                                   t["prompt_confirm"], t["prompt_location"],  # fork
                                   rt.opt(CONF_EXTRA_PROMPT)) if p).strip()
     before = {s.entity_id: s.state for s in hass.states.async_all()}  # for the truth check

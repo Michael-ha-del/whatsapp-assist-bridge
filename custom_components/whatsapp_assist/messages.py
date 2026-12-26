@@ -135,6 +135,23 @@ TEXTS: dict[str, dict[str, str]] = {
             "asked about. Close or lower without a percentage = position 0, open or raise = position 100. "
             "Shutters are scheduled once only, up to 24 hours ahead; there is no end time and no opposite action."
         ),
+        # fork: the car
+        "sched_what_car_ac_on": "turning on {name} at {temp}°", "sched_what_car_ac_off": "turning off {name}",
+        "sched_what_seat_high": "heating {name}, high", "sched_what_seat_low": "heating {name}, low",
+        "sched_what_seat_off": "turning off the heating of {name}",
+        "car_ac": "the car AC", "car_driver": "the driver's seat", "car_passenger": "the passenger seat",
+        "sched_car_now": "Sending to the car now: {what}. I will write when the car confirms.",
+        "sched_car_done": "🚗 The car confirmed: {what}.",
+        "sched_car_error": "⚠️ The car did not confirm: {what}. It may be asleep or without reception. Please check.",
+        "prompt_car": (
+            "For the car AC and the car seat heating use only the CarClimate tool, now or at a later time, never the "
+            "general on/off, temperature or scheduling tools. The temperature on the car card is now {temp}. Before turning "
+            "on the car AC always ask for confirmation with the temperature: the one the user asked for, or else the one on "
+            "the car card, for example: Turn on the car AC at {temp}°? If the answer is another temperature, ask again with it. "
+            "Seat heating without details = the driver's seat, high; say both in the question. With a later time include the "
+            "clock time in the question, and after a yes pass at_time = that time. AC and seat heating together: one question, "
+            "then one call for each. The car answers slowly: say that it was sent, not that it was done."
+        ),
         "remind": "📌 Reminder: {text}",
         "remind_late": "(late, it was due at {when})",
         "remind_bad_time": "There is no such time, so no reminder was set. Write a time and then the text, for example:\n2002 pill",
@@ -282,6 +299,23 @@ TEXTS: dict[str, dict[str, str]] = {
             "האם לסגור את תריס סלון ב-19:07? אחרי כן, קרא לכלי פעם אחת עם at_time = השעה ששאלת עליה. "
             "לסגור או להוריד בלי אחוז = position 0, לפתוח או להרים = position 100. "
             "תריסים מתוזמנים פעם אחת בלבד, עד 24 שעות קדימה; אין שעת סיום ואין פעולה הפוכה."
+        ),
+        # fork: the car
+        "sched_what_car_ac_on": "הדלקה של {name} על {temp}°", "sched_what_car_ac_off": "כיבוי של {name}",
+        "sched_what_seat_high": "חימום של {name}, עוצמה גבוהה", "sched_what_seat_low": "חימום של {name}, עוצמה נמוכה",
+        "sched_what_seat_off": "כיבוי החימום של {name}",
+        "car_ac": "המזגן ברכב", "car_driver": "מושב הנהג", "car_passenger": "מושב הנוסע",
+        "sched_car_now": "שולח עכשיו לרכב: {what}. אעדכן כשהרכב יאשר.",
+        "sched_car_done": "🚗 הרכב אישר: {what}.",
+        "sched_car_error": "⚠️ הרכב לא אישר: {what}. ייתכן שהוא במצב שינה או בלי קליטה. כדאי לבדוק.",
+        "prompt_car": (
+            "למזגן ברכב ולחימום המושבים ברכב השתמש רק בכלי CarClimate, גם עכשיו וגם לשעה מאוחרת יותר, ולעולם לא בכלים "
+            "הכלליים של הדלקה, כיבוי, טמפרטורה או תזמון. הטמפרטורה בכרטיס הרכב כרגע: {temp}. לפני הדלקת המזגן ברכב בקש תמיד "
+            "אישור שכולל את הטמפרטורה: זו שהמשתמש ביקש, ואם לא ביקש, זו שבכרטיס הרכב. למשל: האם להדליק את המזגן ברכב "
+            "על {temp} מעלות? אם עונים בטמפרטורה אחרת, שאל שוב איתה. "
+            "חימום מושבים בלי פירוט = מושב הנהג בעוצמה גבוהה; ציין את שניהם בשאלה. אם נאמר זמן, כלול בשאלה את השעה, "
+            "ואחרי כן העבר at_time = אותה שעה. מזגן וחימום יחד: שאלה אחת, ואז קריאה אחת לכל אחד. "
+            "הרכב עונה לאט: כתוב שהפקודה נשלחה, לא שהיא בוצעה."
         ),
         "remind": "📌 תזכורת: {text}",
         "remind_late": "(באיחור, הייתה אמורה להגיע ב-{when})",

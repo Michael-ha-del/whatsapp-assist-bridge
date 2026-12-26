@@ -18,6 +18,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from difflib import SequenceMatcher
+import re
 
 ACTIONS = ("turn_on", "turn_off")
 # Only devices whose on/off state the bridge can verify afterwards (same list as the truth check).
@@ -60,11 +61,14 @@ class Job:
                       due=float(d["due"]), created=float(d.get("created", 0)), closing=d.get("closing") is True)
         except (KeyError, TypeError, ValueError):
             return None
-        if (job.action not in ACTIONS and position_of(job.action) is None) or not job.entity_ids or len(job.names) != len(job.entity_ids):
+        if (job.action not in ACTIONS and kind_of(job.action) is None) or not job.entity_ids or len(job.names) != len(job.entity_ids):
             return None
         return job
 
     def same_target(self, other: "Job") -> bool:
+        if kind_of(self.action):  # fork: another time is another job; the same minute is a correction ("make it 24")
+            return (self.sender == other.sender and kind_of(self.action) == kind_of(other.action)
+                    and set(self.entity_ids) == set(other.entity_ids) and int(self.due // 60) == int(other.due // 60))
         return (self.sender == other.sender and self.action == other.action
                 and set(self.entity_ids) == set(other.entity_ids))
 
@@ -73,6 +77,16 @@ def position_of(action: str) -> int | None:
     """Fork: the target position of a shutter job, None for on/off."""
     digits = action[len(MOVE):] if action.startswith(MOVE) else ""
     return int(digits) if digits.isdecimal() and int(digits) <= 100 else None
+
+
+_CAR = re.compile(r"car:(?:ac:(?P<temp>\d{2})|(?P<ac_off>ac_off)|seat:(?P<level>high|low|off))")
+
+
+def kind_of(action: str) -> str | None:
+    """Fork: which texts an action uses: "move" (a shutter), "car", or None for on/off."""
+    if position_of(action) is not None:
+        return "move"
+    return "car" if _CAR.fullmatch(action) else None
 
 
 def parse_when(delay_minutes: object, at_time: object, now: datetime) -> datetime:
@@ -227,13 +241,16 @@ def when_text(due: datetime, now: datetime, t: dict[str, str]) -> str:
 
 def what_text(action: str, names: list[str], t: dict[str, str]) -> str:
     """Fork: the action in words, for example "closing the living room shutter"."""
+    if car := _CAR.fullmatch(action):
+        kind = "car_ac_on" if car["temp"] else "car_ac_off" if car["ac_off"] else f"seat_{car['level']}"
+        return t[f"sched_what_{kind}"].format(name=", ".join(names), temp=car["temp"])
     position = position_of(action)
     kind = action if position is None else {0: "close", 100: "open"}.get(position, "move")
     return t[f"sched_what_{kind}"].format(name=", ".join(names), position=position)
 
 
 def set_text(action: str, names: list[str], when: str, t: dict[str, str]) -> str:
-    if position_of(action) is not None:
+    if kind_of(action):
         return t["sched_move_set"].format(what=what_text(action, names, t), time=when)
     key = "sched_set_on" if action == "turn_on" else "sched_set_off"
     return t[key].format(name=", ".join(names), time=when)
@@ -243,7 +260,7 @@ def list_text(jobs: list[tuple[str, list[str], str]], t: dict[str, str]) -> str:
     """jobs = [(action, names, when text)]."""
     if not jobs:
         return t["sched_none"]
-    lines = [t["sched_move_item"].format(what=what_text(a, n, t), time=w) if position_of(a) is not None else
+    lines = [t["sched_move_item"].format(what=what_text(a, n, t), time=w) if kind_of(a) else
              t["sched_item_on" if a == "turn_on" else "sched_item_off"].format(name=", ".join(n), time=w)
              for a, n, w in jobs]
     return t["sched_list_head"] + "\n" + "\n".join(lines)
@@ -273,8 +290,8 @@ def outcome_text(action: str, results: list[tuple[str, str]], late: bool, t: dic
     for kind in ("done", "already", "sent", "failed", "error"):
         names = [n for n, o in results if o == kind]
         if names:
-            lines.append(t[f"sched_move_{kind}"].format(what=what_text(action, names, t))
-                         if position_of(action) is not None else
+            lines.append(t[f"sched_{kind_of(action)}_{kind}"].format(what=what_text(action, names, t))
+                         if kind_of(action) else
                          t[f"sched_{kind}_{suffix}"].format(name=", ".join(names)))
     if late and lines:
         lines.append(t["sched_late"])
@@ -300,6 +317,6 @@ def already_then_text(action: str, names: list[str], when: str, t: dict[str, str
 
 
 def missed_text(names: list[str], when: str, t: dict[str, str], action: str = "turn_on") -> str:
-    if position_of(action) is not None:
+    if kind_of(action):
         return t["sched_move_missed"].format(what=what_text(action, names, t), time=when)
     return t["sched_missed_on"].format(name=", ".join(names), time=when)

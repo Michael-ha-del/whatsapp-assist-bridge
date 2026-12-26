@@ -103,6 +103,12 @@ async def test_tomorrow(house):
     assert ok and "tomorrow 07:00" in text and len(rt_of(house).scheduler.jobs) == 2
 
 
+async def test_two_times_and_a_correction(house):
+    for position, at in ((0, "18:00"), (0, "23:00"), (20, "18:00")):
+        assert (await schedule_it(house, name="וטרינה סלון", position=position, at_time=at))[0]
+    assert [j.action for j in rt_of(house).scheduler.pending(SENDER)] == ["position:20", "position:0"]
+
+
 async def test_list_and_cancel(house):
     ctx = whatsapp_turn(house)
     await turn(house, BOILER, True)

@@ -25,7 +25,7 @@ from homeassistant.helpers.start import async_at_started
 from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
-from . import covers, schedule, truth
+from . import car, covers, schedule, truth
 from .const import DOMAIN
 from .reminder_book import NoInternet
 
@@ -253,6 +253,12 @@ class Scheduler:
         await self._save()
         return replaced
 
+    @callback
+    def async_run_now(self, job: schedule.Job) -> None:
+        """Fork: carry it out now, in the background, with the same report and safety as a scheduled one."""
+        self.jobs[job.id] = job
+        self.hass.async_create_task(self._run(job.id))
+
     async def async_cancel(self, jobs: list[schedule.Job]) -> None:
         for job in jobs:
             self._disarm(job.id)
@@ -302,6 +308,8 @@ class Scheduler:
         position = schedule.position_of(job.action)
         if position is not None:
             results = await covers.async_move(self.hass, position, job.entity_ids, job.names, job.user_id)
+        elif schedule.kind_of(job.action) == "car":
+            results = await car.async_send(self.hass, job.action, job.entity_ids, job.names, job.user_id)
         else:
             results = await self.async_switch(job.action, job.entity_ids, job.names, job.user_id)
         late = overdue or now - job.due > schedule.LATE_SECONDS
@@ -484,6 +492,8 @@ async def _schedule(hass: HomeAssistant, context: Context | None, args: dict[str
     states, error = _match(hass, name, area, domain, assistant)
     if error:
         return _fail(error)
+    if any(s.entity_id in car.OWN_TOOL for s in states):
+        return _fail("Nothing was done. For the car AC use the CarClimate tool.")
     if not states or len(states) > schedule.MAX_TARGETS:
         return _fail("Too many devices match. Ask the user to name one device." if states else
                      f"No matching device. Scheduling works for {SUPPORTED}.")
@@ -569,7 +579,11 @@ async def _cancel(hass: HomeAssistant, context: Context | None, args: dict[str, 
         states, _ = _match(hass, name, None, None, assistant)
         ids = {s.entity_id for s in states} | {s.entity_id for s in covers.match(hass, name, assistant)[0]}
         wanted = name.casefold()
-        jobs = [j for j in jobs if ids & set(j.entity_ids) or any(wanted == n.casefold() for n in j.names)]
+        found = [j for j in jobs if ids & set(j.entity_ids) or any(wanted == n.casefold() for n in j.names)]
+        if not found:  # fork: in the words of the user, only among what is scheduled
+            known, _ = schedule.resolve_name(name, {n: [n] for j in jobs for n in j.names})
+            found = [j for j in jobs if known in j.names]
+        jobs = found
     if not jobs:
         return _ok(rt.t["sched_cancel_none"], cancelled=[])
     items = _describe(rt, jobs)
