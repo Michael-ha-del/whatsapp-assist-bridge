@@ -23,8 +23,8 @@ _LOGGER = logging.getLogger(__name__)
 RUN_WAIT = 60  # seconds; a script that takes longer goes on, and is reported as still running
 
 DESCRIPTION = (
-    "Run a script (for example night mode) once at a later time, up to 24 hours ahead. Only after the user confirmed the "
-    "script and the clock time. Example: 'night mode in an hour', confirmed for 19:07 -> name night mode, at_time 19:07. "
+    "Run a script (for example night mode) once at a later time, up to 24 hours ahead. The user is asked to "
+    "confirm by the bridge, not by you. Example: 'night mode in an hour' -> name night mode, delay_minutes 60. "
     "The user gets a message when it ran. GetScheduledActions lists it and CancelScheduledActions cancels it. "
     "Never use it to run a script now."
 )
@@ -104,7 +104,7 @@ def tools() -> list:
 
     return [make_tool("ScheduleScript", "Schedule a script", DESCRIPTION, {
         probatio.Required("name", description="Name of the script"): str,
-        probatio.Optional("at_time", description="24-hour clock time HH:MM, the one the user confirmed"): str,
+        probatio.Optional("at_time", description="24-hour clock time HH:MM, when the user named one"): str,
         probatio.Optional("delay_minutes", description="Minutes from now, only instead of at_time"): probatio.Coerce(float),
         probatio.Optional("tomorrow", description="true only when the user meant tomorrow at that time"): bool,
     }, tool_script)]

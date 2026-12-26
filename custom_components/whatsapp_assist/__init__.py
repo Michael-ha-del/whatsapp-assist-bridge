@@ -33,7 +33,7 @@ import homeassistant.helpers.config_validation as cv
 from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util, slugify
 
-from . import api, car, extras, manage, scheduler as sched, shabbat, truth, voice
+from . import api, car, extras, manage, propose, scheduler as sched, shabbat, truth, voice
 from .const import (
     ACTION_ID_PREFIX, CONF_ACCESS_TOKEN, CONF_AGENT_ID, CONF_APP_SECRET, CONF_EXTRA_PROMPT, CONF_FALLBACK_AGENT_ID,
     CONF_GRAPH_VERSION, CONF_LANGUAGE, CONF_MIRROR_PHONE, CONF_PHONE_NUMBER_ID, CONF_SENDERS, CONF_SESSION_MINUTES,
@@ -102,6 +102,8 @@ class Runtime:
     active: dict[str, tuple[str, str]] = field(default_factory=dict)
     scheduler: sched.Scheduler | None = None  # scheduled on/off actions
     reminders: ReminderBook | None = None  # fork: reminders
+    proposals: dict[str, propose.Proposal] = field(default_factory=dict)  # fork: wa_id -> the question that is open
+    confirmed: set[str] = field(default_factory=set)  # fork: context ids of messages that are a yes to the AI's question
     # fork: context ids of phone notifications that must not be copied to WhatsApp
     no_copy: deque[str] = field(default_factory=lambda: deque(maxlen=50))
 
@@ -667,6 +669,10 @@ async def handle_message(hass: HomeAssistant, rt: Runtime, msg: dict) -> None:
         if bid.startswith(sched.NOW_PREFIX) and rt.scheduler is not None:  # fork
             await send_text(hass, rt, sender, await rt.scheduler.async_do_missed(bid, sender), reply_to=mid)
             return
+        if bid.startswith((propose.YES, propose.NO)):  # fork: carried out here, without the AI
+            await propose.async_answer(rt, sender, bid.startswith(propose.YES),
+                                       lambda text: send_text(hass, rt, sender, text, reply_to=mid), bid.rsplit(":", 1)[-1])
+            return
         text = extras.confirm_reply_text(bid, t) or (  # fork: yes/no buttons -> plain yes/no
             (it.get("button_reply") or it.get("list_reply") or {}).get("title", "").strip())
     elif mtype == "audio" and rt.opt(CONF_VOICE, DEFAULT_VOICE):
@@ -689,6 +695,15 @@ async def handle_message(hass: HomeAssistant, rt: Runtime, msg: dict) -> None:
         rt.sessions.pop(sender, None)
         await send_text(hass, rt, sender, t["new_chat"], reply_to=mid)
         return
+
+    said_yes = propose.is_word(text, t["confirm_yes_word"])
+    if (open_question := rt.proposals.get(sender)) and open_question.latest and mtype != "interactive":  # fork: the open question answered in words, or another temperature
+        if said_yes or propose.is_word(text, t["confirm_no_word"]):
+            await propose.async_answer(rt, sender, said_yes, lambda answer: send_text(hass, rt, sender, answer, reply_to=mid))
+            return
+        if proposal := propose.change_degrees(rt, sender, text):
+            await send_reminder(hass, rt, sender, propose.question(hass, proposal, t), propose.buttons(proposal, t))
+            return
 
     if mtype == "text" and rt.reminders is not None:  # fork: typed reminders never reach the AI
         answer = await rt.reminders.async_message(sender, user_id, text)
@@ -759,6 +774,8 @@ async def handle_message(hass: HomeAssistant, rt: Runtime, msg: dict) -> None:
     fallback = rt.opt(CONF_FALLBACK_AGENT_ID) or None
     if fallback and hass.states.get(fallback) is None:
         fallback = None
+    if said_yes:
+        rt.confirmed.add(context.id)  # fork: a yes to a question of the AI is not asked again
     rt.active[context.id] = (sender, user_id)  # the bridge's AI tools work only while this message is answered
     try:
         res = await converse_with_fallback(run, actions_in_turn, primary, fallback, conv_id,
@@ -767,6 +784,19 @@ async def handle_message(hass: HomeAssistant, rt: Runtime, msg: dict) -> None:
                                            primary_timeout=20)  # fork: hand off to the backup sooner
     finally:
         rt.active.pop(context.id, None)
+        rt.confirmed.discard(context.id)
+    if (proposal := rt.proposals.get(sender)) and proposal.context_id == context.id:  # fork: the bridge asks, not the AI
+        # also when the AI failed after its tool call: what it understood is all that is needed
+        rt.sessions[sender] = (conv_id, time.time())
+        if rt.reminders is not None:
+            rt.reminders.stop_waiting(sender)
+        ask = propose.question(hass, proposal, t)
+        if heard and rt.opt(CONF_VOICE_ECHO, DEFAULT_VOICE_ECHO):
+            ask = f"{t['voice_heard'].format(text=heard)}\n\n{ask}"
+        await send_reminder(hass, rt, sender, ask, propose.buttons(proposal, t))
+        return
+    if proposal:
+        proposal.latest = False  # its buttons still work, but a typed "yes" is now about something else
     speech = res["speech"]
     if res["label"] == "failed" and not res["actions"]:
         speech = extras.failure_text(res["error"], t)  # fork: say why it failed

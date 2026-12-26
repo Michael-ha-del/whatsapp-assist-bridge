@@ -14,7 +14,7 @@ from homeassistant.components.llm import LLMTools
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.llm import LLM_API_ASSIST, LLMContext, Tool, ToolAnnotations, ToolInput, ToolResult
 
-from . import car, covers, extras, home_ac, scheduler, scripts
+from . import car, covers, extras, home_ac, propose, scheduler, scripts
 from .const import DOMAIN
 
 TOOL_SCHEDULE = f"{DOMAIN}__ScheduleAction"
@@ -52,7 +52,8 @@ class ScheduleActionTool(_BridgeTool):
         args = self._args(tool_input)
         if isinstance(args, ToolResult):
             return args
-        return _result(await scheduler.tool_schedule(hass, llm_context.context, args, llm_context.assistant))
+        return _result(await propose.async_tool(  # fork: asks first
+            scheduler.tool_schedule, hass, llm_context.context, args, llm_context.assistant))
 
 
 class GetScheduledActionsTool(_BridgeTool):

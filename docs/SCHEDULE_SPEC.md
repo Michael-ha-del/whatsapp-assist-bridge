@@ -16,7 +16,7 @@ Status: approved by Michael. Do not re-ask these decisions. Any design move that
 | Topic | Decision |
 |---|---|
 | Repeating | Never. Once, up to 24 hours ahead, then it is deleted. |
-| Confirmation | The usual ✅ / ❌ question, with the clock time in it. It is an instruction to the AI, not a lock in code. |
+| Confirmation | Since 1.4.0.9 (`propose.py`) in code for all the bridge's own tools: the AI's tool call changes nothing, the bridge asks with ✅ / ❌, and a yes is carried out without the AI. A number ("24") changes the temperature in the question. Valid for 10 minutes. What the built-in tools do now (a light, the Nehora gate) is still confirmed by the AI's own question. |
 | Close or lower without a percentage | 0%. |
 | When the time comes | Carried out at once, without a warning before it. |
 | Home Assistant was down at that time | **Never carried out late**, however short the gap. Reported when it is back, in WhatsApp **and** in the phone app. |

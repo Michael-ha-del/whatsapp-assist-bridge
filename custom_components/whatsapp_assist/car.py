@@ -16,7 +16,7 @@ from homeassistant.components.homeassistant.exposed_entities import async_should
 from homeassistant.core import Context, HomeAssistant
 from homeassistant.util import dt as dt_util
 
-from . import schedule
+from . import propose, schedule
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -28,10 +28,10 @@ LOW, HIGH = 17, 33
 SEND_TIMEOUT = 120  # seconds for one command
 
 DESCRIPTION = (
-    "Turn the car's AC or seat heating on or off, now or once at a later time (up to 24 hours ahead). Only after the user "
-    "confirmed it. For ac_on temperature is required: the one the user confirmed. Without at_time and delay_minutes it is "
-    "sent now. Examples: 'turn on the car AC', confirmed at 17 -> ac_on, temperature 17. 'heat the seat in an hour', "
-    "confirmed for 19:07 -> seat_heat_on, at_time 19:07. The user gets a message when the car confirms or fails. "
+    "Turn the car's AC or seat heating on or off, now or once at a later time (up to 24 hours ahead). The user is "
+    "asked to confirm by the bridge, not by you. temperature only when the user named one; without it the one on the car card "
+    "is used. Without at_time and delay_minutes it is sent now. Examples: 'turn on the car AC' -> ac_on. 'car AC at 24 in 10 "
+    "minutes' -> ac_on, temperature 24, delay_minutes 10. 'heat the seat in an hour' -> seat_heat_on, delay_minutes 60. The user gets a message when the car confirms or fails. "
     "GetScheduledActions lists what is scheduled and CancelScheduledActions cancels it."
 )
 
@@ -107,7 +107,9 @@ async def _tool(hass: HomeAssistant, context: Context | None, args: dict[str, An
         return fail("The car is not available to the assistant. Tell the user.")
     asked = args["action"]
     if asked == "ac_on":
-        temp = _degrees(args.get("temperature"))
+        # what the question names is what is sent, so without a number the one on the car card can be used
+        asking = propose.captured.get() is not None and args.get("temperature") is None
+        temp = card_temperature(hass) if asking else _degrees(args.get("temperature"))
         if temp is None:
             return fail(f"Nothing was sent. temperature must be {LOW} to {HIGH}. On the car card it is "
                         f"{card_temperature(hass) or 'unknown'}. Ask the user to confirm a temperature.")
@@ -158,12 +160,12 @@ def tools() -> list:
         integration = "whatsapp_assist"
         parameters = probatio.Schema({
             probatio.Required("action"): probatio.In(["ac_on", "ac_off", "seat_heat_on", "seat_heat_off"]),
-            probatio.Optional("temperature", description="Only for ac_on: the confirmed degrees, 17 to 33"):
+            probatio.Optional("temperature", description="Only for ac_on and only when the user named one: 17 to 33"):
                 probatio.Coerce(int),
             probatio.Optional("seat", description="Only for seat heating. Default: driver"):
                 probatio.In(["driver", "passenger", "both"]),
             probatio.Optional("level", description="Only for seat_heat_on. Default: high"): probatio.In(["high", "low"]),
-            probatio.Optional("at_time", description="24-hour clock time HH:MM, the one the user confirmed"): str,
+            probatio.Optional("at_time", description="24-hour clock time HH:MM, when the user named one"): str,
             probatio.Optional("delay_minutes", description="Minutes from now, only instead of at_time"):
                 probatio.Coerce(float),
             probatio.Optional("tomorrow", description="true only when the user meant tomorrow at that time"): bool,
@@ -174,7 +176,7 @@ def tools() -> list:
                 args = self.parameters(dict(tool_input.tool_args or {}))
             except Exception as err:  # noqa: BLE001 - tell the AI what was wrong instead of failing the whole turn
                 return ToolResult(data={"success": False, "error": f"Invalid arguments: {err}"}, error=True)
-            data = await tool_car(hass, llm_context.context, args, llm_context.assistant)
+            data = await propose.async_tool(tool_car, hass, llm_context.context, args, llm_context.assistant)
             return ToolResult(data=data, error=not data.get("success"))
 
     return [CarClimateTool()]

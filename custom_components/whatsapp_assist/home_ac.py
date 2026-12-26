@@ -21,9 +21,9 @@ _LOGGER = logging.getLogger(__name__)
 CONFIRM_WAIT = 15  # seconds, at most, for the AC to report the new state
 
 DESCRIPTION = (
-    "Turn on an AC at home with a mode and/or a temperature, at a later time, for a limited time, or both. Only after the "
-    "user confirmed it. Examples: 'living room AC on heat 24 in an hour', confirmed for 19:07 -> mode heat, temperature 24, "
-    "at_time 19:07. 'on cool 22 at 20:00 for two hours' -> also for_minutes 120: it is turned off by itself at the end. "
+    "Turn on an AC at home with a mode and/or a temperature, at a later time, for a limited time, or both. The user "
+    "is asked to confirm by the bridge, not by you. Examples: 'living room AC on heat 24 in an hour' -> mode heat, "
+    "temperature 24, delay_minutes 60. 'on cool 22 at 20:00 for two hours' -> also for_minutes 120: it is turned off by itself at the end. "
     "Without a mode and a temperature use ScheduleAction. Not for the car."
 )
 
@@ -154,7 +154,7 @@ def tools() -> list:
         probatio.Optional("mode", description="Only when the user named a mode"):
             probatio.In(["cool", "heat", "auto", "dry", "fan_only"]),
         probatio.Optional("temperature", description="Only when the user named a temperature"): probatio.Coerce(float),
-        probatio.Optional("at_time", description="24-hour clock time HH:MM, the one the user confirmed"): str,
+        probatio.Optional("at_time", description="24-hour clock time HH:MM, when the user named one"): str,
         probatio.Optional("delay_minutes", description="Minutes from now, only instead of at_time"): probatio.Coerce(float),
         probatio.Optional("for_minutes", description="How many minutes it stays on"): probatio.Coerce(float),
         probatio.Optional("until_time", description="Clock time HH:MM at which it is turned off"): str,

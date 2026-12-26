@@ -25,7 +25,7 @@ from homeassistant.helpers.start import async_at_started
 from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
-from . import car, covers, home_ac, schedule, scripts, truth
+from . import car, covers, home_ac, propose, schedule, scripts, truth
 from .const import DOMAIN
 from .reminder_book import NoInternet
 
@@ -255,6 +255,9 @@ class Scheduler:
 
     async def async_add(self, job: schedule.Job) -> bool:
         """Returns True when it replaced an earlier job (same person, same action, same devices)."""
+        if (ops := propose.captured.get()) is not None:  # fork: only asking yet
+            ops.append(("later", job))
+            return False
         replaced = False
         for old in list(self.jobs.values()):
             if old.id in self.jobs and old.same_target(job):
@@ -270,6 +273,9 @@ class Scheduler:
     @callback
     def async_run_now(self, job: schedule.Job) -> None:
         """Fork: carry it out now, in the background, with the same report and safety as a scheduled one."""
+        if (ops := propose.captured.get()) is not None:
+            ops.append(("now", job))
+            return
         self.jobs[job.id] = job
         self.hass.async_create_task(self._run(job.id))
 
@@ -306,12 +312,17 @@ class Scheduler:
         return t["now_sending"].format(what=schedule.what_text(job.action, job.names, t))
 
     async def async_cancel(self, jobs: list[schedule.Job]) -> None:
+        if propose.captured.get() is not None:
+            return
         for job in jobs:
             self._disarm(job.id)
             self.jobs.pop(job.id, None)
         await self._save()
 
     async def _run(self, job_id: str) -> None:
+        if (end := self.jobs.get(job_id)) and end.group:  # fork: both overdue: the start first, it may take its end along
+            for start in [j for j in self.jobs.values() if j.group == end.group and j.due < end.due]:
+                await self._run(start.id)
         job = self.jobs.pop(job_id, None)
         if job is None:
             return
@@ -571,6 +582,21 @@ async def _schedule(hass: HomeAssistant, context: Context | None, args: dict[str
     extra: dict[str, Any] = {}
     all_already = False  # asked "on for a while" for what was already on (or "off for a while" for what was off)
     if start is None:  # "for N minutes" / "until HH:MM" without a start time: the action itself happens now
+        if propose.captured.get() is not None:  # fork: only asking yet
+            off_now = [i for i, s in enumerate(states) if s.state in truth.NO_STATE]
+            if len(off_now) == len(states):
+                return _fail(f"{', '.join(names)} is not available now. Nothing was scheduled. Tell the user.")
+            if action == "turn_off":  # only what is on now comes back on
+                on = [i for i, s in enumerate(states) if truth._is_on(s.domain, s.state)]  # noqa: SLF001
+                if 0 < len(on) < len(states):
+                    for job in jobs:
+                        job.entity_ids, job.names = [entity_ids[i] for i in on], [names[i] for i in on]
+            scheduler.async_run_now(schedule.Job(
+                id=secrets.token_hex(6), sender=sender, user_id=user_id, action=action, entity_ids=list(entity_ids),
+                names=list(names), due=time.time(), created=time.time(), group=group))
+            for job in jobs:
+                await scheduler.async_add(job)
+            return _ok("asking")
         results = await scheduler.async_switch(action, entity_ids, names, user_id)
         if all(o == "error" for _, o in results):
             return _fail(f"Could not {action.replace('_', ' ')} {', '.join(names)}: Home Assistant refused the "

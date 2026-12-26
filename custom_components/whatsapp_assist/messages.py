@@ -130,10 +130,8 @@ TEXTS: dict[str, dict[str, str]] = {
         "sched_interrupted": "⚠️ Home Assistant stopped in the middle of: {what}, scheduled for {time}. It may not have been completed. Please check.",
         "prompt_shutter": (
             "It is now {time}. When a request to open, close or move a shutter includes a time, use the ScheduleShutter "
-            "tool, never the tools that move it now. First work out the clock time and ask for confirmation with it, "
-            "for example: Close the living room shutter at 19:07? After a yes, call the tool once with at_time = the time you "
-            "asked about. Close or lower without a percentage = position 0, open or raise = position 100. "
-            "Shutters are scheduled once only, up to 24 hours ahead; there is no end time and no opposite action."
+            "tool, never the tools that move it now. Close or lower without a percentage = position 0, open or raise = position "
+            "100. Shutters are scheduled once only, up to 24 hours ahead; there is no end time and no opposite action."
         ),
         # fork: the car
         "sched_what_car_ac_on": "turning on {name} at {temp}°", "sched_what_car_ac_off": "turning off {name}",
@@ -145,12 +143,9 @@ TEXTS: dict[str, dict[str, str]] = {
         "sched_car_error": "⚠️ The car did not confirm: {what}. It may be asleep or without reception. Please check.",
         "prompt_car": (
             "For the car AC and the car seat heating use only the CarClimate tool, now or at a later time, never the "
-            "general on/off, temperature or scheduling tools. The temperature on the car card is now {temp}. Before turning "
-            "on the car AC always ask for confirmation with the temperature: the one the user asked for, or else the one on "
-            "the car card, for example: Turn on the car AC at {temp}°? If the answer is another temperature, ask again with it. "
-            "Seat heating without details = the driver's seat, high; say both in the question. With a later time include the "
-            "clock time in the question, and after a yes pass at_time = that time. AC and seat heating together: one question, "
-            "then one call for each. The car answers slowly: say that it was sent, not that it was done."
+            "general on/off, temperature or scheduling tools. The temperature on the car card is now {temp}; pass temperature "
+            "only when the user named another one. Seat heating without details = the driver's seat, high. "
+            "AC and seat heating together: one call for each."
         ),
         # fork: scripts, home ACs with a mode or a temperature, and managing what is scheduled
         "sched_what_script": "running {name}", "sched_what_ac": "turning on {name}: {detail}",
@@ -175,10 +170,21 @@ TEXTS: dict[str, dict[str, str]] = {
             "Scripts: when the user wants to run a script (such as night mode) at a later time, use the ScheduleScript tool, never "
             "the script's own tool, which runs it now. "
             "Home ACs: when a request to turn on a home AC has a mode or a temperature and also a later time or a length, use "
-            "the ScheduleAC tool; without a mode and a temperature use ScheduleAction. For both, first ask for confirmation "
-            "with the clock time (and the mode and temperature), and after a yes pass at_time = that time. "
-            "When asked to change the time of something that is scheduled, tell the user to write מתוזמנים."
+            "the ScheduleAC tool; without a mode and a temperature use ScheduleAction. "
+            "When asked to change the time of something that is scheduled, tell the user to write מתוזמנים. "
+            "Exception to every rule about confirmation, also one in your general instructions: for ScheduleAction, "
+            "ScheduleShutter, ScheduleScript, ScheduleAC and CarClimate do not ask the user to confirm. Call the tool at once; "
+            "it changes nothing by itself, and the bridge asks the user with buttons. For every other action ask first, as usual."
         ),
+        # fork: the yes/no question that the bridge asks itself
+        "ask_one": "{what}?", "ask_many": "Shall I do this?",
+        "ask_now": "{what}, now", "ask_later": "{what}, {time}",
+        "ask_degrees": "(For another temperature write a number, for example 24)",
+        "ask_unavailable": "⚠️ {name} is not available right now.",
+        "ask_no": "OK, I did nothing.",
+        "ask_gone": "That question is no longer valid, so nothing was done. Please ask again.",
+        "ask_passed": "That time has already passed, so nothing was scheduled. Please ask again.",
+        "ask_full": "Too many actions are already scheduled, so nothing was added. To see them write: מתוזמנים",
         "remind": "📌 Reminder: {text}",
         "remind_late": "(late, it was due at {when})",
         "remind_bad_time": "There is no such time, so no reminder was set. Write a time and then the text, for example:\n2002 pill",
@@ -295,16 +301,16 @@ TEXTS: dict[str, dict[str, str]] = {
         "sched_item_off": "כיבוי של {name} בשעה {time}",
         "sched_cancelled": "ביטלתי:",
         "sched_cancel_none": "לא היה תזמון לבטל.",
-        "sched_done_on": "⏰ כמתוזמן, הדלקתי את {name}.",
-        "sched_done_off": "⏰ כמתוזמן, כיביתי את {name}.",
+        "sched_done_on": "⏰ הדלקתי את {name}.",
+        "sched_done_off": "⏰ כיביתי את {name}.",
         "sched_already_on": "⏰ הגיע הזמן להדליק את {name}, אבל לא היה צורך: כבר במצב דלוק.",
         "sched_already_off": "⏰ הגיע הזמן לכבות את {name}, אבל לא היה צורך: כבר במצב כבוי.",
-        "sched_sent_on": "⏰ כמתוזמן, שלחתי פקודת הדלקה אל {name}.",
-        "sched_sent_off": "⏰ כמתוזמן, שלחתי פקודת כיבוי אל {name}.",
-        "sched_failed_on": "⚠️ ניסיתי להדליק את {name} כמתוזמן, אבל המצב עדיין כבוי. כדאי לבדוק.",
-        "sched_failed_off": "⚠️ ניסיתי לכבות את {name} כמתוזמן, אבל המצב עדיין דלוק. כדאי לבדוק.",
-        "sched_error_on": "⚠️ לא הצלחתי להדליק את {name} כמתוזמן. כדאי לבדוק.",
-        "sched_error_off": "⚠️ לא הצלחתי לכבות את {name} כמתוזמן. כדאי לבדוק.",
+        "sched_sent_on": "⏰ שלחתי פקודת הדלקה אל {name}.",
+        "sched_sent_off": "⏰ שלחתי פקודת כיבוי אל {name}.",
+        "sched_failed_on": "⚠️ ניסיתי להדליק את {name}, אבל המצב עדיין כבוי. כדאי לבדוק.",
+        "sched_failed_off": "⚠️ ניסיתי לכבות את {name}, אבל המצב עדיין דלוק. כדאי לבדוק.",
+        "sched_error_on": "⚠️ לא הצלחתי להדליק את {name}. כדאי לבדוק.",
+        "sched_error_off": "⚠️ לא הצלחתי לכבות את {name}. כדאי לבדוק.",
         "sched_late": "(בוצע באיחור: הום אסיסטנט לא פעל בזמן המתוזמן.)",
         "sched_missed_on": "⚠️ ההדלקה המתוזמנת של {name} לשעה {time} לא בוצעה: הום אסיסטנט לא פעל באותו זמן.",
         # fork: shutters, and reports of what a power cut stopped
@@ -315,16 +321,14 @@ TEXTS: dict[str, dict[str, str]] = {
         "sched_move_item": "{what}, {time}",
         "sched_move_done": "⏰ בוצע: {what}.",
         "sched_move_already": "⏰ הגיע הזמן ({what}), אבל לא היה צורך: כבר במקום.",
-        "sched_move_sent": "⏰ כמתוזמן, שלחתי את הפקודה: {what}.",
-        "sched_move_failed": "⚠️ ניסיתי כמתוזמן: {what}, אבל התריס לא הגיע למקום. כדאי לבדוק.",
-        "sched_move_error": "⚠️ לא הצלחתי לבצע כמתוזמן: {what}. כדאי לבדוק.",
+        "sched_move_sent": "⏰ שלחתי את הפקודה: {what}.",
+        "sched_move_failed": "⚠️ ניסיתי: {what}, אבל התריס לא הגיע למקום. כדאי לבדוק.",
+        "sched_move_error": "⚠️ לא הצלחתי לבצע: {what}. כדאי לבדוק.",
         "sched_move_missed": "⚠️ לא בוצע: {what}, שנקבע ל-{time}. הום אסיסטנט לא פעל באותו זמן.",
         "sched_interrupted": "⚠️ הום אסיסטנט נכבה באמצע: {what}, שנקבע ל-{time}. ייתכן שלא הושלם. כדאי לבדוק.",
         "prompt_shutter": (
             "השעה עכשיו {time}. כשבקשה לפתוח, לסגור או להזיז תריס כוללת זמן, השתמש בכלי ScheduleShutter, "
-            "ולעולם לא בכלים שמזיזים אותו עכשיו. קודם חשב את השעה ובקש אישור שכולל אותה, למשל: "
-            "האם לסגור את תריס סלון ב-19:07? אחרי כן, קרא לכלי פעם אחת עם at_time = השעה ששאלת עליה. "
-            "לסגור או להוריד בלי אחוז = position 0, לפתוח או להרים = position 100. "
+            "ולעולם לא בכלים שמזיזים אותו עכשיו. לסגור או להוריד בלי אחוז = position 0, לפתוח או להרים = position 100. "
             "תריסים מתוזמנים פעם אחת בלבד, עד 24 שעות קדימה; אין שעת סיום ואין פעולה הפוכה."
         ),
         # fork: the car
@@ -337,12 +341,9 @@ TEXTS: dict[str, dict[str, str]] = {
         "sched_car_error": "⚠️ הרכב לא אישר: {what}. ייתכן שהוא במצב שינה או בלי קליטה. כדאי לבדוק.",
         "prompt_car": (
             "למזגן ברכב ולחימום המושבים ברכב השתמש רק בכלי CarClimate, גם עכשיו וגם לשעה מאוחרת יותר, ולעולם לא בכלים "
-            "הכלליים של הדלקה, כיבוי, טמפרטורה או תזמון. הטמפרטורה בכרטיס הרכב כרגע: {temp}. לפני הדלקת המזגן ברכב בקש תמיד "
-            "אישור שכולל את הטמפרטורה: זו שהמשתמש ביקש, ואם לא ביקש, זו שבכרטיס הרכב. למשל: האם להדליק את המזגן ברכב "
-            "על {temp} מעלות? אם עונים בטמפרטורה אחרת, שאל שוב איתה. "
-            "חימום מושבים בלי פירוט = מושב הנהג בעוצמה גבוהה; ציין את שניהם בשאלה. אם נאמר זמן, כלול בשאלה את השעה, "
-            "ואחרי כן העבר at_time = אותה שעה. מזגן וחימום יחד: שאלה אחת, ואז קריאה אחת לכל אחד. "
-            "הרכב עונה לאט: כתוב שהפקודה נשלחה, לא שהיא בוצעה."
+            "הכלליים של הדלקה, כיבוי, טמפרטורה או תזמון. הטמפרטורה בכרטיס הרכב כרגע: {temp}; העבר temperature רק אם "
+            "המשתמש ביקש טמפרטורה אחרת. חימום מושבים בלי פירוט = מושב הנהג בעוצמה גבוהה. "
+            "מזגן וחימום יחד: קריאה אחת לכל אחד."
         ),
         # fork: scripts, home ACs with a mode or a temperature, and managing what is scheduled
         "sched_what_script": "הפעלה של {name}", "sched_what_ac": "הדלקה של {name} על {detail}",
@@ -367,10 +368,21 @@ TEXTS: dict[str, dict[str, str]] = {
             "סקריפטים: כשמבקשים להפעיל סקריפט (כמו מצב לילה) בשעה מאוחרת יותר, השתמש בכלי ScheduleScript, "
             "ולעולם לא בכלי של הסקריפט עצמו, שמפעיל אותו עכשיו. "
             "מזגנים בבית: כשבקשה להדליק מזגן בבית כוללת מצב או טמפרטורה וגם זמן מאוחר יותר או משך, השתמש בכלי ScheduleAC; "
-            "בלי מצב ובלי טמפרטורה השתמש ב-ScheduleAction. בשניהם בקש קודם אישור שכולל את השעה (ואת המצב והטמפרטורה), "
-            "ואחרי כן העבר at_time = אותה שעה. "
-            "כשמבקשים לשנות שעה של משהו שכבר מתוזמן, אמור למשתמש לכתוב: מתוזמנים."
+            "בלי מצב ובלי טמפרטורה השתמש ב-ScheduleAction. "
+            "כשמבקשים לשנות שעה של משהו שכבר מתוזמן, אמור למשתמש לכתוב: מתוזמנים. "
+            "חריג לכל כלל על בקשת אישור, גם לכלל שבהוראות הכלליות שלך: ב-ScheduleAction, ScheduleShutter, ScheduleScript, "
+            "ScheduleAC ו-CarClimate אל תבקש אישור מהמשתמש. קרא לכלי מיד; הוא לא משנה דבר בעצמו, והגשר שואל את המשתמש עם "
+            "כפתורים. בכל פעולה אחרת בקש אישור קודם, כרגיל."
         ),
+        # fork: the yes/no question that the bridge asks itself
+        "ask_one": "האם לבצע: {what}?", "ask_many": "האם לבצע?",
+        "ask_now": "{what}, עכשיו", "ask_later": "{what}, בשעה {time}",
+        "ask_degrees": "(לטמפרטורה אחרת כתוב מספר, למשל 24)",
+        "ask_unavailable": "⚠️ {name} לא זמין כרגע.",
+        "ask_no": "בסדר, לא ביצעתי כלום.",
+        "ask_gone": "השאלה הזאת כבר לא בתוקף, ולכן לא בוצע כלום. בקש שוב.",
+        "ask_passed": "השעה כבר עברה, ולכן לא נקבע כלום. בקש שוב.",
+        "ask_full": "יש כבר יותר מדי תזמונים, ולכן לא נוסף כלום. כדי לראות אותם, כתוב: מתוזמנים",
         "remind": "📌 תזכורת: {text}",
         "remind_late": "(באיחור, הייתה אמורה להגיע ב-{when})",
         "remind_bad_time": "אין שעה כזאת, ולכן לא נקבעה תזכורת. כותבים שעה ואז טקסט, למשל:\n2002 כדור",

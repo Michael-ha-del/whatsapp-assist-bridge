@@ -17,7 +17,7 @@ from homeassistant.core import Context, HomeAssistant, State
 from homeassistant.helpers import entity_registry as er
 from homeassistant.util import dt as dt_util
 
-from . import schedule
+from . import propose, schedule
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -31,9 +31,8 @@ WORD = "תריס"
 
 TOOL_SHUTTER = "whatsapp_assist__ScheduleShutter"
 DESCRIPTION = (
-    "Open, close or move a window shutter once, at a later time (up to 24 hours ahead). Only after the user confirmed "
-    "the shutter and the clock time. Examples: 'close the living room shutter in an hour', confirmed for 19:07 -> "
-    "position 0, at_time 19:07. 'lower it to 20% at 21:00' -> position 20, at_time 21:00. For all the shutters pass "
+    "Open, close or move a window shutter once, at a later time (up to 24 hours ahead). The user is asked to confirm by "
+    "the bridge, not by you. Examples: 'close the living room shutter in an hour' -> position 0, delay_minutes 60. 'lower it to 20% at 21:00' -> position 20, at_time 21:00. For all the shutters pass "
     "all_shutters true and no name. The result gives the exact time. The user gets a message when it was carried out. "
     "GetScheduledActions lists these too and CancelScheduledActions cancels them. Never use it to move a shutter now."
 )
@@ -196,7 +195,7 @@ def tools() -> list:
             probatio.Optional("all_shutters", description="true = all the shutters, instead of name"): bool,
             probatio.Required("position", description="0 = closed, 100 = open, or the percentage that was asked for"):
                 probatio.All(probatio.Coerce(int), probatio.Range(min=0, max=100)),
-            probatio.Optional("at_time", description="24-hour clock time HH:MM, the one the user confirmed"): str,
+            probatio.Optional("at_time", description="24-hour clock time HH:MM, when the user named one"): str,
             probatio.Optional("delay_minutes", description="Minutes from now, only instead of at_time"):
                 probatio.Coerce(float),
             probatio.Optional("tomorrow", description="true only when the user meant tomorrow at that time"): bool,
@@ -207,7 +206,7 @@ def tools() -> list:
                 args = self.parameters(dict(tool_input.tool_args or {}))
             except Exception as err:  # noqa: BLE001 - tell the AI what was wrong instead of failing the whole turn
                 return ToolResult(data={"success": False, "error": f"Invalid arguments: {err}"}, error=True)
-            data = await tool_shutter(hass, llm_context.context, args, llm_context.assistant)
+            data = await propose.async_tool(tool_shutter, hass, llm_context.context, args, llm_context.assistant)
             return ToolResult(data=data, error=not data.get("success"))
 
     return [ScheduleShutterTool()]
@@ -231,7 +230,7 @@ def make_tool(short_name: str, tool_title: str, about: str, fields: dict, run: A
                 args = self.parameters(dict(tool_input.tool_args or {}))
             except Exception as err:  # noqa: BLE001 - tell the AI what was wrong instead of failing the whole turn
                 return ToolResult(data={"success": False, "error": f"Invalid arguments: {err}"}, error=True)
-            data = await run(hass, llm_context.context, args, llm_context.assistant)
+            data = await propose.async_tool(run, hass, llm_context.context, args, llm_context.assistant)
             return ToolResult(data=data, error=not data.get("success"))
 
     return BridgeTool()

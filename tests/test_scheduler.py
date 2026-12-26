@@ -23,7 +23,7 @@ from homeassistant.setup import async_setup_component
 from homeassistant.util import dt as dt_util
 
 import custom_components.whatsapp_assist as bridge
-from custom_components.whatsapp_assist import scheduler
+from custom_components.whatsapp_assist import propose, scheduler
 from custom_components.whatsapp_assist.const import (
     CONF_ACCESS_TOKEN, CONF_APP_SECRET, CONF_LANGUAGE, CONF_MIRROR_PHONE, CONF_PHONE_NUMBER_ID, CONF_SENDERS,
     CONF_VERIFY_TOKEN, DOMAIN,
@@ -57,7 +57,8 @@ def texts_of(payloads: list[dict]) -> list[str]:
 
 
 @pytest.fixture
-async def home(hass: HomeAssistant, hass_admin_user, sent, freezer):
+async def home(hass: HomeAssistant, hass_admin_user, sent, freezer, monkeypatch):
+    monkeypatch.setattr(propose, "ENABLED", False)  # fork: the tools act at once here; asking first: test_propose.py
     await hass.config.async_set_time_zone("Asia/Jerusalem")
     freezer.move_to("2026-12-12 15:40:20+00:00")  # 17:40:20 local
     assert await async_setup_component(hass, "homeassistant", {})
