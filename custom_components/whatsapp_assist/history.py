@@ -592,7 +592,7 @@ async def _value(hass: HomeAssistant, devices: list[Device], args: dict, now: da
             shown = {_OPEN: ("פתוח", "סגור"), _LOCK: ("לא נעול", "נעול"), _SENSE: ("זוהה", "לא זוהה")}.get(
                 words, ("דלוק", "כבוי"))[0 if on else 1]
     if found[-1].state is None:  # not available at that very moment
-        return (f"{device.name}: לא היה נתון זמין {_at(at, now)}.\nהנתון האחרון לפני כן, {_at(good[-1].at, now)}: {shown}"), place
+        return (f"{device.name}: לא היה נתון זמין {_at(at, now)}.\nהנתון האחרון לפני כן, {_at(good[-1].at, now)}: {shown}"), None  # no pin: it would look like the place at that time
     return f"{title}: {shown}", place
 
 
