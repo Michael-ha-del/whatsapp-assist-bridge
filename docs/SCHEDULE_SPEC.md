@@ -42,3 +42,16 @@ bot and what not, and which scenarios become possible; expose only after he appr
 | The existing "Car AC" scripts | Not used by the car card, and not used here. |
 | Missed because of a power cut | Never sent late, also not a turn-off (the car may be moving by then). Reported in both. |
 | Turning off | OPEN. The integration sends a duration with the AC (10 minutes by default); check what the car does. For seat heating it sends none. Check together at the end, or build a protection. |
+
+## One timer per device (28/12/2026, 1.4.0.12, `device_timer.py`)
+Decided by Michael: the bot uses the timers that already exist, so that the cards show what it did.
+| Topic | Behaviour |
+|---|---|
+| AC or boiler "for 40 minutes" / "until 21:00" | Once the device is on, its own timer is started: `script.ac_off_in` (the dial of the AC window) or `script.boiler_on_for` (the Switcher). That timer ends it, not the bot. |
+| AC or boiler that is on, "off in 20 minutes" | The same timer. |
+| "Off at 23:00" | Stays with the bot, by the clock: it must happen also when the AC was turned off and on again before that. |
+| Changed on the card | The schedule of the bot moves with it. |
+| Turned off by hand, or cancelled on the card | The schedule disappears without a message. |
+| Cancelled or moved in the chat | The timer of the device is cancelled or moved. |
+| The end | The same WhatsApp message as before. |
+| The timer cannot be started, the boiler for more than 60 minutes, or several devices in one request | The bot ends it itself, as before. |

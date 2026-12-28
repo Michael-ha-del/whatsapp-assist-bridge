@@ -15,7 +15,7 @@ from homeassistant.core import Context, HomeAssistant, State
 from homeassistant.helpers import entity_registry as er
 from homeassistant.util import dt as dt_util
 
-from . import car, schedule
+from . import car, device_timer, schedule
 
 _LOGGER = logging.getLogger(__name__)
 CONFIRM_WAIT = 15  # seconds, at most, for the AC to report the new state
@@ -124,7 +124,8 @@ async def _tool(hass: HomeAssistant, context: Context | None, args: dict[str, An
                        due=start.timestamp(), created=time.time(), group=group)
     off = end and schedule.Job(id=secrets.token_hex(6), sender=sender, user_id=user_id, action="turn_off",
                                entity_ids=[entity_id], names=[name], due=end.timestamp(), created=time.time(),
-                               closing=True, group=group)
+                               closing=True, group=group,
+                               native=device_timer.WANTED if device_timer.supported([entity_id]) else "")
     if later:
         result = await sched.async_book(rt, job, now)
         if not result["success"] or not off:

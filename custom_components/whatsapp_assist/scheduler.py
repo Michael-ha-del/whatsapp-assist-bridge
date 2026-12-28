@@ -25,7 +25,7 @@ from homeassistant.helpers.start import async_at_started
 from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
-from . import car, covers, home_ac, propose, schedule, scripts, truth
+from . import car, covers, device_timer, home_ac, propose, schedule, scripts, truth
 from .const import DOMAIN
 from .reminder_book import NoInternet
 
@@ -224,13 +224,17 @@ class Scheduler:
 
     @callback
     def _disarm(self, job_id: str) -> None:
-        unsub = self._unsub.pop(job_id, None)
-        if unsub is not None:
-            unsub()
+        for key in (job_id, f"look {job_id}"):
+            unsub = self._unsub.pop(key, None)
+            if unsub is not None:
+                unsub()
 
     @callback
     def _arm(self, job: schedule.Job) -> None:
         self._disarm(job.id)
+        if job.native == device_timer.HELD:  # fork: the timer of the device ends it; only follow that timer
+            self._follow(job)
+            return
 
         @callback
         def fire(_now: Any = None) -> None:
@@ -250,6 +254,51 @@ class Scheduler:
         unsub = async_at_started(self.hass, started)
         self._unsub.setdefault(job.id, unsub)  # when already started, `started` ran right away and set the timer
 
+    # ---- fork: what device_timer.py needs
+
+    @callback
+    def _follow(self, job: schedule.Job) -> None:
+        @callback
+        def look(_now: Any = None) -> None:
+            self._unsub.pop(f"look {job.id}", None)
+            device_timer.async_sync(self, job)
+
+        @callback
+        def started(_hass: HomeAssistant) -> None:
+            if job.id in self._overdue or not self.hass.is_running:
+                self._unsub[f"look {job.id}"] = async_call_later(self.hass, OVERDUE_WAIT, look)
+            else:
+                look()
+
+        self._unsub[job.id] = device_timer.async_follow(self, job)
+        if self.hass.is_running:
+            started(self.hass)
+        else:  # the timers of Home Assistant are restored during its start
+            self._unsub[f"look {job.id}"] = async_at_started(self.hass, lambda _hass: self._look_later(job, look))
+
+    @callback
+    def _look_later(self, job: schedule.Job, look: Callable[[Any], None]) -> None:
+        self._unsub[f"look {job.id}"] = async_call_later(self.hass, OVERDUE_WAIT, look)
+
+    @callback
+    def arm(self, job: schedule.Job) -> None:
+        self._arm(job)
+
+    @callback
+    def forget(self, job: schedule.Job) -> None:
+        self._disarm(job.id)
+        self._overdue.discard(job.id)
+        self.jobs.pop(job.id, None)
+
+    async def save(self) -> None:
+        if not self._closed:
+            await self._save()
+
+    async def report_end(self, job: schedule.Job, off: bool) -> None:
+        text = schedule.outcome_text("turn_off", [(n, "done" if off else "failed") for n in job.names], False, self._texts())
+        allowed = self._allowed is None or await self._allowed(job.sender, job.user_id)
+        await self._finish(job, text if allowed else None, not off)
+
     def pending(self, sender: str) -> list[schedule.Job]:
         return sorted((j for j in self.jobs.values() if j.sender == sender), key=lambda j: j.due)
 
@@ -259,15 +308,21 @@ class Scheduler:
             ops.append(("later", job))
             return False
         replaced = False
+        released = []
         for old in list(self.jobs.values()):
             if old.id in self.jobs and old.same_target(job):
                 for gone in self.with_partner(old):  # fork: also the end of a request whose start is replaced
+                    if job.native != device_timer.WANTED:  # else its timer is started again with the new time
+                        released.append(gone)
                     self._disarm(gone.id)
                     self.jobs.pop(gone.id, None)
                 replaced = True
         self.jobs[job.id] = job
         self._arm(job)
         await self._save()
+        await device_timer.async_release(self, released)
+        if job.native == device_timer.WANTED and not job.closing:  # "turn it off in 20 minutes"
+            self.hass.async_create_task(device_timer.async_hand_over(self, job))
         return replaced
 
     @callback
@@ -288,7 +343,10 @@ class Scheduler:
         moved, delta = self.with_partner(job), due - job.due
         for item in moved:
             item.due += delta
-            self._arm(item)
+            self._arm(item) if item.native != device_timer.HELD else self._disarm(item.id)
+            if item.native == device_timer.HELD:
+                await device_timer.async_moved(self, item)
+                self._arm(item)
         await self._save()
         return moved
 
@@ -307,7 +365,8 @@ class Scheduler:
                 id=secrets.token_hex(6), sender=job.sender, user_id=job.user_id,
                 action=schedule.opposite(job.action) if job.action in schedule.ACTIONS else "turn_off",
                 entity_ids=list(job.entity_ids), names=list(job.names), due=now + offer["length"], created=now,
-                closing=job.action != "turn_off", group=group))
+                closing=job.action != "turn_off", group=group,
+                native=device_timer.WANTED if job.action != "turn_off" and device_timer.supported(job.entity_ids) else ""))
         self.async_run_now(job)
         return t["now_sending"].format(what=schedule.what_text(job.action, job.names, t))
 
@@ -318,6 +377,7 @@ class Scheduler:
             self._disarm(job.id)
             self.jobs.pop(job.id, None)
         await self._save()
+        await device_timer.async_release(self, jobs)
 
     async def _run(self, job_id: str) -> None:
         if (end := self.jobs.get(job_id)) and end.group:  # fork: both overdue: the start first, it may take its end along
@@ -363,6 +423,10 @@ class Scheduler:
         finally:
             self._live().discard(job.id)
             await self._finish(job, text, urgent, offer)
+        if text and not urgent and job.action != "turn_off":  # fork: it is on: its own timer ends it from here
+            for end in self.with_partner(job)[1:]:
+                if end.closing:
+                    await device_timer.async_hand_over(self, end)
 
     async def _carry_out(self, job: schedule.Job, overdue: bool = False) -> tuple[str, bool]:
         """(the report, urgent: it did not go as planned, so it is sent to the phone app too)."""
@@ -573,6 +637,13 @@ async def _schedule(hass: HomeAssistant, context: Context | None, args: dict[str
                          entity_ids=list(entity_ids), names=list(names), due=due.timestamp(), created=time.time(),
                          closing=action == "turn_on" and act == "turn_off")
             for act, due in steps]
+    # fork: "on for a while", and "off in N minutes" for what is on now, end with the timer of the device itself.
+    # "off at 23:00" stays here: it must happen also when the device is turned off and on again before that.
+    if device_timer.supported(entity_ids):
+        for job in jobs:
+            if job.closing or (action == "turn_off" and end is None and _clean(args.get("delay_minutes"))
+                               and truth._is_on(states[0].domain, states[0].state)):  # noqa: SLF001
+                job.native = device_timer.WANTED
     scheduler: Scheduler = rt.scheduler
     added = sum(1 for job in jobs if not any(old.same_target(job) for old in scheduler.jobs.values()))
     if added and len(scheduler.pending(sender)) + added > schedule.MAX_PENDING:
@@ -621,6 +692,8 @@ async def _schedule(hass: HomeAssistant, context: Context | None, args: dict[str
                      schedule.set_text(act, job.names, when, rt.t))
         scheduled.append({"action": act, "devices": job.names, "time": when,
                           "minutes_from_now": round((due - now).total_seconds() / 60, 1)})
+        if start is None and job.closing and extra["now"]["outcome"].get(names[0]) != "failed":  # fork
+            hass.async_create_task(device_timer.async_hand_over(scheduler, job))
     return _ok("\n".join(lines), devices=names, scheduled=scheduled, replaced_earlier_schedule=replaced, **extra)
 
 
