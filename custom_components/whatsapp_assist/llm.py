@@ -14,7 +14,7 @@ from homeassistant.components.llm import LLMTools
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.llm import LLM_API_ASSIST, LLMContext, Tool, ToolAnnotations, ToolInput, ToolResult
 
-from . import car, covers, extras, home_ac, propose, scheduler, scripts
+from . import car, covers, extras, history, home_ac, propose, scheduler, scripts
 from .const import DOMAIN
 
 TOOL_SCHEDULE = f"{DOMAIN}__ScheduleAction"
@@ -86,4 +86,4 @@ def async_get_tools(hass: HomeAssistant, llm_context: LLMContext, api_id: str) -
         return None
     return LLMTools(tools=[ScheduleActionTool(), GetScheduledActionsTool(), CancelScheduledActionsTool(),
                            *covers.tools(), *car.tools(), *home_ac.tools(), *scripts.tools(),
-                           *extras.location_tools()])  # fork
+                           *extras.location_tools(), *history.tools(hass, llm_context.context)])  # fork

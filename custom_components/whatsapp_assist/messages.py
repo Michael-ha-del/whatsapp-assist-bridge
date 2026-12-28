@@ -166,6 +166,17 @@ TEXTS: dict[str, dict[str, str]] = {
         "manage_bad_time": "That time is not possible, so nothing was changed. It must be later than now and at most 24 hours ahead.",
         "now_btn": "Do it now", "now_gone": "That button was already used, or it is more than a day old.",
         "now_sending": "Doing it now: {what}.",
+        "weekdays": "Monday Tuesday Wednesday Thursday Friday Saturday Sunday",
+        "prompt_history": (
+            "Today is {day}, {date}. Every question about the past of a device (when it last happened, how many times, for how "
+            "long, what a value was, how it changed, when the car was last charged, where the car was) goes to the GetHistory "
+            "tool, also when an earlier answer in this chat seems to hold it. It needs no confirmation. The bridge sends its answer."
+        ),
+        "prompt_history_denied": (
+            "You have no information about the past of any device, and this person may not get it. To a question about the past "
+            "answer exactly: This information is available only to Michael and Koral."
+        ),
+        "history_denied": "This information is available only to Michael and Koral.",
         "prompt_more": (
             "Scripts: when the user wants to run a script (such as night mode) at a later time, use the ScheduleScript tool, never "
             "the script's own tool, which runs it now. "
@@ -364,6 +375,17 @@ TEXTS: dict[str, dict[str, str]] = {
         "manage_bad_time": "השעה הזאת לא אפשרית, ולכן לא שיניתי כלום. היא צריכה להיות אחרי עכשיו, ועד 24 שעות קדימה.",
         "now_btn": "בצע עכשיו", "now_gone": "הכפתור כבר נוצל, או שעברה יותר מיממה.",
         "now_sending": "מבצע עכשיו: {what}.",
+        "weekdays": "שני שלישי רביעי חמישי שישי שבת ראשון",
+        "prompt_history": (
+            "היום יום {day}, {date}. כל שאלה על העבר של מכשיר (מתי קרה לאחרונה, כמה פעמים, כמה זמן, מה היה הערך, כמה השתנה, "
+            "מתי הרכב נטען לאחרונה, איפה הרכב היה) עוברת לכלי GetHistory, גם אם נדמה שהתשובה כבר מופיעה קודם בשיחה. "
+            "אין צורך באישור. הגשר שולח את התשובה בעצמו."
+        ),
+        "prompt_history_denied": (
+            "אין לך שום מידע על העבר של מכשירים, ולמשתמש הזה אסור לקבל אותו. על שאלה על העבר ענה בדיוק: "
+            "המידע הזה זמין רק למיכאל ולקורל."
+        ),
+        "history_denied": "המידע הזה זמין רק למיכאל ולקורל.",
         "prompt_more": (
             "סקריפטים: כשמבקשים להפעיל סקריפט (כמו מצב לילה) בשעה מאוחרת יותר, השתמש בכלי ScheduleScript, "
             "ולעולם לא בכלי של הסקריפט עצמו, שמפעיל אותו עכשיו. "

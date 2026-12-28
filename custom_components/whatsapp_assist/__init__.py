@@ -33,7 +33,7 @@ import homeassistant.helpers.config_validation as cv
 from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util, slugify
 
-from . import api, car, extras, manage, propose, scheduler as sched, shabbat, truth, voice
+from . import api, car, extras, history, manage, propose, scheduler as sched, shabbat, truth, voice
 from .const import (
     ACTION_ID_PREFIX, CONF_ACCESS_TOKEN, CONF_AGENT_ID, CONF_APP_SECRET, CONF_EXTRA_PROMPT, CONF_FALLBACK_AGENT_ID,
     CONF_GRAPH_VERSION, CONF_LANGUAGE, CONF_MIRROR_PHONE, CONF_PHONE_NUMBER_ID, CONF_SENDERS, CONF_SESSION_MINUTES,
@@ -733,7 +733,7 @@ async def handle_message(hass: HomeAssistant, rt: Runtime, msg: dict) -> None:
     rt.sessions[sender] = (conv_id, time.time())
     prompt = " ".join(p for p in (t["prompt"], t["prompt_voice"] if heard else "", t["prompt_schedule"],
                                   t["prompt_shutter"].format(time=dt_util.now().strftime("%H:%M")),  # fork
-                                  car.prompt(hass, t), t["prompt_more"],  # fork
+                                  car.prompt(hass, t), t["prompt_more"], history.prompt(rt, sender, t),  # fork
                                   t["prompt_confirm"], t["prompt_location"],  # fork
                                   rt.opt(CONF_EXTRA_PROMPT)) if p).strip()
     before = {s.entity_id: s.state for s in hass.states.async_all()}  # for the truth check
@@ -785,12 +785,13 @@ async def handle_message(hass: HomeAssistant, rt: Runtime, msg: dict) -> None:
     finally:
         rt.active.pop(context.id, None)
         rt.confirmed.discard(context.id)
+        past = history.take(hass, context.id)  # fork: an answer about the past, worked out in code
     if (proposal := rt.proposals.get(sender)) and proposal.context_id == context.id:  # fork: the bridge asks, not the AI
         # also when the AI failed after its tool call: what it understood is all that is needed
         rt.sessions[sender] = (conv_id, time.time())
         if rt.reminders is not None:
             rt.reminders.stop_waiting(sender)
-        ask = propose.question(hass, proposal, t)
+        ask = "\n\n".join(x for x in (past, propose.question(hass, proposal, t)) if x)
         if heard and rt.opt(CONF_VOICE_ECHO, DEFAULT_VOICE_ECHO):
             ask = f"{t['voice_heard'].format(text=heard)}\n\n{ask}"
         await send_reminder(hass, rt, sender, ask, propose.buttons(proposal, t))
@@ -812,7 +813,10 @@ async def handle_message(hass: HomeAssistant, rt: Runtime, msg: dict) -> None:
                         person, (res["error"] or "")[:300], res["label"], res["agent"], res["tried"], res["actions"])
         hass.bus.async_fire(EVENT_FALLBACK, {"person": person, "label": res["label"], "agent": res["agent"],
                                              "error": (res["error"] or "")[:300], "actions": res["actions"]})
-    speech = extras.add_unavailable_notes(hass, conv_id, speech, t)  # fork: say plainly when a device is offline
+    if past:  # fork: instead of the AI's own words, which are kept only when it also did something
+        speech = f"{speech}\n\n{past}" if speech and turn_results(conv_id) else past
+    else:
+        speech = extras.add_unavailable_notes(hass, conv_id, speech, t)  # fork: say plainly when a device is offline
     echo = heard if rt.opt(CONF_VOICE_ECHO, DEFAULT_VOICE_ECHO) else None
     await extras.send_reply(  # fork: voice echo + yes/no buttons
         lambda payload: graph_post(hass, rt, payload),
