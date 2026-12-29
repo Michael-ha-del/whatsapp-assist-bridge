@@ -154,6 +154,13 @@ TEXTS: dict[str, dict[str, str]] = {
         "sched_script_done": "⏰ Done: {what}.",
         "sched_script_sent": "⏰ Started: {what}. It is still running.",
         "sched_script_error": "⚠️ Failed: {what}. Please check.",
+        "sched_what_light": "setting {name} to {percent}%",
+        "sched_light_done": "⏰ Done: {what}.",
+        "sched_light_sent": "⏰ Sent: {what}. The light has not confirmed yet.",
+        "sched_light_failed": "⚠️ I tried: {what}, but the light did not turn on. Please check.",
+        "sched_light_error": "⚠️ Could not do: {what}. Please check.",
+        "not_done": "⚠️ Nothing was done: no command was sent to any device. Please ask again.",
+        "not_done_note": "⚠️ Note: no command was sent to any device.",
         "sched_ac_done": "⏰ Done: {what}.",
         "sched_ac_sent": "⏰ Sent: {what}. The AC has not confirmed yet.",
         "sched_ac_failed": "⚠️ I tried: {what}, but the AC did not change to that. Please check.",
@@ -178,12 +185,15 @@ TEXTS: dict[str, dict[str, str]] = {
         ),
         "history_denied": "This information is available only to Michael and Koral.",
         "prompt_more": (
+            "On/off now: to turn a device on or off right now, or to set the brightness of a light, use only the SwitchNow tool, "
+            "never HassTurnOn, HassTurnOff or HassLightSet. Those stay for what SwitchNow cannot do: scenes, scripts, media "
+            "players, the color of a light, and turning on a home AC now together with a mode or a temperature. "
             "Scripts: when the user wants to run a script (such as night mode) at a later time, use the ScheduleScript tool, never "
             "the script's own tool, which runs it now. "
             "Home ACs: when a request to turn on a home AC has a mode or a temperature and also a later time or a length, use "
             "the ScheduleAC tool; without a mode and a temperature use ScheduleAction. "
             "When asked to change the time of something that is scheduled, tell the user to write מתוזמנים. "
-            "Exception to every rule about confirmation, also one in your general instructions: for ScheduleAction, "
+            "Exception to every rule about confirmation, also one in your general instructions: for SwitchNow, ScheduleAction, "
             "ScheduleShutter, ScheduleScript, ScheduleAC and CarClimate do not ask the user to confirm. Call the tool at once; "
             "it changes nothing by itself, and the bridge asks the user with buttons. For every other action ask first, as usual."
         ),
@@ -363,6 +373,13 @@ TEXTS: dict[str, dict[str, str]] = {
         "sched_script_done": "⏰ בוצע: {what}.",
         "sched_script_sent": "⏰ התחיל: {what}. עדיין פועל.",
         "sched_script_error": "⚠️ נכשל: {what}. כדאי לבדוק.",
+        "sched_what_light": "כיוון של {name} ל-{percent}%",
+        "sched_light_done": "⏰ בוצע: {what}.",
+        "sched_light_sent": "⏰ נשלח: {what}. התאורה עוד לא אישרה.",
+        "sched_light_failed": "⚠️ ניסיתי: {what}, אבל התאורה לא נדלקה. כדאי לבדוק.",
+        "sched_light_error": "⚠️ לא הצלחתי לבצע: {what}. כדאי לבדוק.",
+        "not_done": "⚠️ לא בוצע: לא נשלחה פקודה לאף מכשיר. בקש שוב.",
+        "not_done_note": "⚠️ שים לב: לא נשלחה פקודה לאף מכשיר.",
         "sched_ac_done": "⏰ בוצע: {what}.",
         "sched_ac_sent": "⏰ נשלח: {what}. המזגן עוד לא אישר.",
         "sched_ac_failed": "⚠️ ניסיתי: {what}, אבל המזגן לא עבר למצב הזה. כדאי לבדוק.",
@@ -387,12 +404,15 @@ TEXTS: dict[str, dict[str, str]] = {
         ),
         "history_denied": "המידע הזה זמין רק למיכאל ולקורל.",
         "prompt_more": (
+            "הדלקה וכיבוי עכשיו: כדי להדליק או לכבות מכשיר עכשיו, או לקבוע עוצמה של תאורה, השתמש רק בכלי SwitchNow, "
+            "ולעולם לא ב-HassTurnOn, HassTurnOff או HassLightSet. אלה נשארים רק למה ש-SwitchNow לא יודע: סצנות, סקריפטים, "
+            "נגני מדיה, צבע של תאורה, והדלקת מזגן בבית עכשיו יחד עם מצב או טמפרטורה. "
             "סקריפטים: כשמבקשים להפעיל סקריפט (כמו מצב לילה) בשעה מאוחרת יותר, השתמש בכלי ScheduleScript, "
             "ולעולם לא בכלי של הסקריפט עצמו, שמפעיל אותו עכשיו. "
             "מזגנים בבית: כשבקשה להדליק מזגן בבית כוללת מצב או טמפרטורה וגם זמן מאוחר יותר או משך, השתמש בכלי ScheduleAC; "
             "בלי מצב ובלי טמפרטורה השתמש ב-ScheduleAction. "
             "כשמבקשים לשנות שעה של משהו שכבר מתוזמן, אמור למשתמש לכתוב: מתוזמנים. "
-            "חריג לכל כלל על בקשת אישור, גם לכלל שבהוראות הכלליות שלך: ב-ScheduleAction, ScheduleShutter, ScheduleScript, "
+            "חריג לכל כלל על בקשת אישור, גם לכלל שבהוראות הכלליות שלך: ב-SwitchNow, ScheduleAction, ScheduleShutter, ScheduleScript, "
             "ScheduleAC ו-CarClimate אל תבקש אישור מהמשתמש. קרא לכלי מיד; הוא לא משנה דבר בעצמו, והגשר שואל את המשתמש עם "
             "כפתורים. בכל פעולה אחרת בקש אישור קודם, כרגיל."
         ),

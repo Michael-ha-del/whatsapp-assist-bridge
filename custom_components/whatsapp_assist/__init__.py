@@ -103,6 +103,7 @@ class Runtime:
     scheduler: sched.Scheduler | None = None  # scheduled on/off actions
     reminders: ReminderBook | None = None  # fork: reminders
     proposals: dict[str, propose.Proposal] = field(default_factory=dict)  # fork: wa_id -> the question that is open
+    asked: set[str] = field(default_factory=set)  # fork: wa_ids whose last answer was a yes/no question of the AI
     confirmed: set[str] = field(default_factory=set)  # fork: context ids of messages that are a yes to the AI's question
     # fork: context ids of phone notifications that must not be copied to WhatsApp
     no_copy: deque[str] = field(default_factory=lambda: deque(maxlen=50))
@@ -774,6 +775,8 @@ async def handle_message(hass: HomeAssistant, rt: Runtime, msg: dict) -> None:
     fallback = rt.opt(CONF_FALLBACK_AGENT_ID) or None
     if fallback and hass.states.get(fallback) is None:
         fallback = None
+    was_asked = sender in rt.asked  # fork
+    rt.asked.discard(sender)
     if said_yes:
         rt.confirmed.add(context.id)  # fork: a yes to a question of the AI is not asked again
     rt.active[context.id] = (sender, user_id)  # the bridge's AI tools work only while this message is answered
@@ -807,6 +810,11 @@ async def handle_message(hass: HomeAssistant, rt: Runtime, msg: dict) -> None:
             speech = summary
     if res["label"] in ("primary", "retry", "fallback"):
         speech = await _truth_check(hass, turn_results(conv_id) or [], before, speech, t)
+        if said_yes and was_asked and not past:  # fork
+            speech = extras.yes_without_action(speech, extras.tools_of_turn(hass, conv_id),
+                                               turn_results(conv_id) != [], t)
+    if extras.CONFIRM_MARKER in (speech or ""):  # fork
+        rt.asked.add(sender)
     rt.sessions[sender] = (conv_id, time.time())
     if res["label"] != "primary":
         _LOGGER.warning("WhatsApp %s: primary agent failed (%s) -> %s via %s, tried %s, actions %s",

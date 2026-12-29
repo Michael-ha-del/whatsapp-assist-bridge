@@ -29,6 +29,7 @@ MAX_PENDING = 20  # per person
 MAX_TARGETS = 20  # devices in one job
 LATE_SECONDS = 5 * 60  # later than this (Home Assistant was down): say so in the report
 LATE_ON_SKIP_SECONDS = 60  # fork: anything but a turn-off is never carried out late; a turn-off always is
+LIGHT = "light:"  # fork: the action that sets a brightness, "light:1" .. "light:100"
 MOVE = "position:"  # fork: the action of a shutter job, "position:0" (closed) .. "position:100" (open)
 
 
@@ -82,13 +83,21 @@ def position_of(action: str) -> int | None:
     return int(digits) if digits.isdecimal() and int(digits) <= 100 else None
 
 
+def brightness_of(action: str) -> int | None:
+    """Fork: the brightness (percent) of a light job, None for anything else."""
+    digits = action[len(LIGHT):] if action.startswith(LIGHT) else ""
+    return int(digits) if digits.isdecimal() and 1 <= int(digits) <= 100 else None
+
+
 _CAR = re.compile(r"car:(?:ac:(?P<temp>\d{2})|(?P<ac_off>ac_off)|seat:(?P<level>high|low|off))")
 _AC = re.compile(r"ac:(?P<mode>cool|heat|auto|dry|fan_only)?:(?P<temp>\d{1,2}(?:\.5)?)?")
 SCRIPT = "script:run"
 
 
 def kind_of(action: str) -> str | None:
-    """Fork: which texts an action uses: "move" (a shutter), "car", "ac" (at home), "script", or None for on/off."""
+    """Fork: which texts an action uses: "move" (a shutter), "car", "ac" (at home), "script", "light", or None for on/off."""
+    if brightness_of(action) is not None:
+        return "light"
     if position_of(action) is not None:
         return "move"
     if action == SCRIPT:
@@ -259,6 +268,8 @@ def what_text(action: str, names: list[str], t: dict[str, str]) -> str:
         words = [t[f"ac_mode_{ac['mode']}"]] if ac["mode"] else []
         return t["sched_what_ac"].format(name=", ".join(names),
                                          detail=" ".join(words + ([f"{ac['temp']}°"] if ac["temp"] else [])))
+    if (percent := brightness_of(action)) is not None:
+        return t["sched_what_light"].format(name=", ".join(names), percent=percent)
     position = position_of(action)
     kind = action if position is None else {0: "close", 100: "open"}.get(position, "move")
     return t[f"sched_what_{kind}"].format(name=", ".join(names), position=position)

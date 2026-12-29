@@ -25,7 +25,7 @@ from homeassistant.helpers.start import async_at_started
 from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
-from . import car, covers, device_timer, home_ac, propose, schedule, scripts, truth
+from . import car, covers, device_timer, home_ac, propose, schedule, scripts, switch_now, truth
 from .const import DOMAIN
 from .reminder_book import NoInternet
 
@@ -436,7 +436,8 @@ class Scheduler:
         position = schedule.position_of(job.action)
         if position is not None:
             results = await covers.async_move(self.hass, position, job.entity_ids, job.names, job.user_id)
-        elif runner := {"car": car.async_send, "ac": home_ac.async_send, "script": scripts.async_send}.get(
+        elif runner := {"car": car.async_send, "ac": home_ac.async_send, "script": scripts.async_send,
+                         "light": switch_now.async_send}.get(
                 schedule.kind_of(job.action) or ""):
             results = await runner(self.hass, job.action, job.entity_ids, job.names, job.user_id)
         else:

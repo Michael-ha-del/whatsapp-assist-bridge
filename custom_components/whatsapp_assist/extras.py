@@ -126,6 +126,35 @@ def add_unavailable_notes(hass: HomeAssistant, conv_id: str, speech: str, t: dic
     return f"{text}\n\n{notes}".strip() + (f" {CONFIRM_MARKER}" if buttons else "")
 
 
+# ---------------------------------------------------------------- a yes that led to nothing
+
+def tools_of_turn(hass: HomeAssistant, conv_id: str) -> list[str] | None:
+    """Names of every tool the AI called in the last turn, also read-only ones. None = cannot be known."""
+    try:
+        from homeassistant.components.conversation.chat_log import DATA_CHAT_LOGS
+
+        log = (hass.data.get(DATA_CHAT_LOGS) or {}).get(conv_id)
+        if log is None:
+            return None
+        start = getattr(log, "turn_start", None)
+        if start is None:
+            start = max((i for i, c in enumerate(log.content) if getattr(c, "role", "") == "user"), default=-1) + 1
+        return [str(call.tool_name) for c in log.content[start:] for call in getattr(c, "tool_calls", None) or []]
+    except Exception:  # noqa: BLE001 - never lose the answer because of this check
+        _LOGGER.exception("WhatsApp: could not see which tools the AI used")
+        return None
+
+
+def yes_without_action(speech: str, called: list[str] | None, acted: bool, t: dict[str, str]) -> str:
+    """The person said yes to a question of the AI: never let it claim something it did not do."""
+    if called is None or acted or CONFIRM_MARKER in (speech or ""):
+        return speech
+    _LOGGER.warning("WhatsApp: a yes led to no action (tools: %s); the AI said: %s", called or "none", (speech or "")[:200])
+    if not called:
+        return t["not_done"]
+    return f"{speech}\n\n{t['not_done_note']}".strip()  # it looked something up: that may be all that was asked
+
+
 # ---------------------------------------------------------------- location pin
 
 TOOL_LOCATION = "whatsapp_assist__SendLocation"
