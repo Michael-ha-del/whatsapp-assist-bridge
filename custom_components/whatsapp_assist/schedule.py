@@ -50,6 +50,7 @@ class Job:
     closing: bool = False  # the turn-off that ends a "turn on for a while" request of the same person
     group: str = ""  # fork: the same for the start and the end of one request, so that they move and go together
     native: str = ""  # fork: the end may go to / is with the timer of the device itself (device_timer.py)
+    inline: bool = False  # fork: done at once, and the answer in the chat is its result (switch_now.py); never stored
 
     def as_dict(self) -> dict:
         return {"id": self.id, "sender": self.sender, "user_id": self.user_id, "action": self.action,

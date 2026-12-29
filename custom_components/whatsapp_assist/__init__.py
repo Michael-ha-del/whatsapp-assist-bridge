@@ -103,6 +103,7 @@ class Runtime:
     scheduler: sched.Scheduler | None = None  # scheduled on/off actions
     reminders: ReminderBook | None = None  # fork: reminders
     proposals: dict[str, propose.Proposal] = field(default_factory=dict)  # fork: wa_id -> the question that is open
+    results: dict[str, list[str]] = field(default_factory=dict)  # fork: context id -> what switch_now.py did
     asked: set[str] = field(default_factory=set)  # fork: wa_ids whose last answer was a yes/no question of the AI
     confirmed: set[str] = field(default_factory=set)  # fork: context ids of messages that are a yes to the AI's question
     # fork: context ids of phone notifications that must not be copied to WhatsApp
@@ -788,6 +789,7 @@ async def handle_message(hass: HomeAssistant, rt: Runtime, msg: dict) -> None:
     finally:
         rt.active.pop(context.id, None)
         rt.confirmed.discard(context.id)
+        own = rt.results.pop(context.id, [])  # fork: what the bridge itself switched in this turn
         past = history.take(hass, context.id)  # fork: an answer about the past, worked out in code
     if (proposal := rt.proposals.get(sender)) and proposal.context_id == context.id:  # fork: the bridge asks, not the AI
         # also when the AI failed after its tool call: what it understood is all that is needed
@@ -813,6 +815,8 @@ async def handle_message(hass: HomeAssistant, rt: Runtime, msg: dict) -> None:
         if said_yes and was_asked and not past:  # fork
             speech = extras.yes_without_action(speech, extras.tools_of_turn(hass, conv_id),
                                                turn_results(conv_id) != [], t)
+    if own and all(name.endswith("SwitchNow") for name, _ in turn_results(conv_id) or []):
+        speech = "\n".join(own)  # fork: one answer, the real result; the AI's words only when it also did something else
     if extras.CONFIRM_MARKER in (speech or ""):  # fork
         rt.asked.add(sender)
     rt.sessions[sender] = (conv_id, time.time())

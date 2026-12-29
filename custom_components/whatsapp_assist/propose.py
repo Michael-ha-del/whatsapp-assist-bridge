@@ -114,6 +114,11 @@ def change_degrees(rt: Any, sender: str, text: str) -> Proposal | None:
 async def async_answer(rt: Any, sender: str, yes: bool, reply: Any, proposal_id: str | None = None) -> None:
     """The person answered the question: do it, or drop it. reply(text) writes back."""
     text, start = await _decide(rt, sender, yes, proposal_id)
+    if done := [j for j in start if j.inline]:  # on/off now: one message, with the result
+        from . import switch_now  # noqa: PLC0415 - switch_now.py imports this module
+
+        start = [j for j in start if not j.inline]
+        text = "\n".join([x for x in [text] if x] + [await switch_now.async_do(rt, j) for j in done])
     try:
         await reply(text)
     except Exception:  # noqa: BLE001 - they said yes: it is done also when WhatsApp does not take the answer
@@ -149,5 +154,6 @@ async def _decide(rt: Any, sender: str, yes: bool, proposal_id: str | None) -> t
             dt_util.as_local(dt_util.utc_from_timestamp(job.due)), dt_util.now(), t), t))
     for job in proposal.now:
         job.due = job.created = now
-        lines.insert(0, t["now_sending"].format(what=schedule.what_text(job.action, job.names, t)))
+        if not job.inline:
+            lines.insert(0, t["now_sending"].format(what=schedule.what_text(job.action, job.names, t)))
     return "\n".join(lines), proposal.now

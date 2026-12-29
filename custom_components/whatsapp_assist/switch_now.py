@@ -16,7 +16,7 @@ from homeassistant.components.homeassistant.exposed_entities import async_should
 from homeassistant.core import Context, HomeAssistant, State
 from homeassistant.helpers import entity_registry as er
 
-from . import car, schedule, truth
+from . import car, propose, schedule, truth
 
 _LOGGER = logging.getLogger(__name__)
 CONFIRM_WAIT = 5  # seconds, at most, for the lights to report the new brightness
@@ -91,6 +91,21 @@ async def async_send(hass: HomeAssistant, action: str, entity_ids: list[str], na
     return results
 
 
+async def async_do(rt: Any, job: schedule.Job) -> str:
+    """Carry it out now. Returns the one message for the chat: what the device really did."""
+    try:
+        if schedule.brightness_of(job.action) is None:
+            results = await rt.scheduler.async_switch(job.action, job.entity_ids, job.names, job.user_id)
+            return schedule.now_text(job.action, results, rt.t)
+        results = await async_send(rt.scheduler.hass, job.action, job.entity_ids, job.names, job.user_id)
+    except Exception:  # noqa: BLE001 - the person always gets an answer
+        _LOGGER.exception("WhatsApp: %s of %s failed", job.action, job.entity_ids)
+        results = [(name, "error") for name in job.names]
+        if schedule.brightness_of(job.action) is None:
+            return schedule.now_text(job.action, results, rt.t)
+    return schedule.outcome_text(job.action, results, False, rt.t).replace("⏰ ", "")
+
+
 async def tool_switch(hass: HomeAssistant, context: Context | None, args: dict[str, Any],
                       assistant: str = "conversation") -> dict:
     from . import scheduler as sched  # noqa: PLC0415 - scheduler.py imports this module
@@ -134,6 +149,10 @@ async def _tool(hass: HomeAssistant, context: Context | None, args: dict[str, An
     now = time.time()
     job = schedule.Job(id=secrets.token_hex(6), sender=sender, user_id=user_id,
                        action=action if percent is None else f"{schedule.LIGHT}{percent}",
-                       entity_ids=[s.entity_id for s in states], names=names, due=now, created=now)
-    rt.scheduler.async_run_now(job)  # only captured while asking; the result is reported in the chat
-    return sched._ok(rt.t["now_sending"].format(what=schedule.what_text(job.action, names, rt.t)), devices=names)  # noqa: SLF001
+                       entity_ids=[s.entity_id for s in states], names=names, due=now, created=now, inline=True)
+    if propose.captured.get() is not None:  # only asking yet
+        rt.scheduler.async_run_now(job)
+        return sched._ok("asking", devices=names)  # noqa: SLF001
+    text = await async_do(rt, job)  # the person has just said yes to a question of the AI
+    rt.results.setdefault(context.id, []).append(text)  # sent instead of the words of the AI
+    return sched._ok(text, devices=names)  # noqa: SLF001
