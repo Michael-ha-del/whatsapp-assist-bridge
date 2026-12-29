@@ -53,5 +53,6 @@ Decided by Michael: the bot uses the timers that already exist, so that the card
 | Changed on the card | The schedule of the bot moves with it. |
 | Turned off by hand, or cancelled on the card | The schedule disappears without a message. |
 | Cancelled or moved in the chat | The timer of the device is cancelled or moved. |
+| Lights (29/12/2026, 1.4.0.15) | The kitchen LED and the hallway lamp end with `timer.light_timer_kitchen` / `timer.light_timer_hallway`, the timers of their windows on the home page. The automation `light_timers` turns the lamp off. The hallway lamp has a second light entity, its night light: "turn off the hallway" turns off that one too. |
 | The end | The same WhatsApp message as before. |
 | The timer cannot be started, the boiler for more than 60 minutes, or several devices in one request | The bot ends it itself, as before. |

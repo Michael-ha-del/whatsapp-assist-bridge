@@ -1,7 +1,7 @@
 """One timer per device: "on for 40 minutes" ends with the timer the Home Assistant cards show. Fork only.
 
-The ACs at home have a timer helper (the dial of the AC window) and the boiler has the timer of its Switcher. When the
-bridge turned one of them on for a while, it starts that timer and does not turn the device off itself any more. Its job
+The ACs at home have a timer helper (the dial of the AC window), the lights have one too (the window of the lamp) and
+the boiler has the timer of its Switcher. When the bridge turned one of them on for a while, it starts that timer and does not turn the device off itself any more. Its job
 stays in the list, only to follow the timer: moved on the card = moved here, cancelled or turned off by hand = gone
 without a word, ended = the usual report. When the timer could not be started the job stays the bridge's own, as before.
 """
@@ -33,6 +33,13 @@ AC_KEYS = {
     "climate.ac_right_room_f1": "right_room_f1",
 }
 AC_SCRIPT = "ac_off_in"
+LIGHT_TIMERS = {  # the automation light_timers of Home Assistant turns the lamp off, and cancels the timer when it is off
+    "light.kitchen_led": "timer.light_timer_kitchen",
+    "light.hallway_ceiling": "timer.light_timer_hallway",
+    "light.hallway_ceiling_nightlight": "timer.light_timer_hallway",
+}
+# One lamp, two lights: while its night light is on, the lamp itself says "off" and ignores turn_off.
+NIGHT_LIGHT = {"light.hallway_ceiling": "light.hallway_ceiling_nightlight"}
 BOILER, BOILER_SCRIPT, BOILER_MAX = "switch.boiler", "boiler_on_for", 60
 BOILER_RUNNING, BOILER_LEFT = "binary_sensor.boiler_running", "sensor.boiler_time_left"
 BOILER_SLACK = 3 * 60  # its time left is in whole minutes and is read every 30 seconds
@@ -40,11 +47,25 @@ OFF_WAIT = 90  # seconds for an AC to report that it is off after its timer ende
 
 
 def supported(entity_ids: list[str]) -> bool:
-    return len(entity_ids) == 1 and (entity_ids[0] in AC_KEYS or entity_ids[0] == BOILER)
+    return len(entity_ids) == 1 and (entity_ids[0] in AC_KEYS or entity_ids[0] in LIGHT_TIMERS
+                                     or entity_ids[0] == BOILER)
 
 
 def _timer(entity_id: str) -> str:
+    if entity_id in LIGHT_TIMERS:
+        return LIGHT_TIMERS[entity_id]
     return f"timer.ac_timer_{AC_KEYS[entity_id]}"
+
+
+def _same_timer(one: schedule.Job, other: schedule.Job) -> bool:
+    lights = [LIGHT_TIMERS.get(job.entity_ids[0]) for job in (one, other)]
+    return one.entity_ids == other.entity_ids or (lights[0] is not None and lights[0] == lights[1])
+
+
+def lamp_on(hass: Any, entity_id: str) -> bool:
+    """A light is on, also when only the night light of the same lamp is."""
+    return any((s := hass.states.get(e)) is not None and s.state == "on"
+               for e in (entity_id, NIGHT_LIGHT.get(entity_id)) if e)
 
 
 def _minutes(due: float) -> int:
@@ -54,6 +75,8 @@ def _minutes(due: float) -> int:
 async def _start(book: Scheduler, job: schedule.Job) -> bool:
     """Start (or move) the timer of the device so that it ends at job.due. True = it is running."""
     hass, entity_id, minutes = book.hass, job.entity_ids[0], _minutes(job.due)
+    if entity_id in LIGHT_TIMERS:
+        return await _start_light(book, job)
     if entity_id == BOILER:
         if minutes > BOILER_MAX or not hass.services.has_service("script", BOILER_SCRIPT):
             return False
@@ -75,6 +98,21 @@ async def _start(book: Scheduler, job: schedule.Job) -> bool:
     return timer is not None and timer.state == "active"
 
 
+async def _start_light(book: Scheduler, job: schedule.Job) -> bool:
+    hass, timer_id = book.hass, _timer(job.entity_ids[0])
+    if hass.states.get(timer_id) is None:
+        return False
+    try:
+        await hass.services.async_call("timer", "start", {
+            "entity_id": timer_id, "duration": max(1, round(job.due - time.time()))},
+            blocking=True, context=Context(user_id=job.user_id))
+    except Exception as err:  # noqa: BLE001 - the bridge ends it itself then
+        _LOGGER.warning("WhatsApp: %s was not started: %s: %s", timer_id, type(err).__name__, err)
+        return False
+    timer = hass.states.get(timer_id)
+    return timer is not None and timer.state == "active"
+
+
 async def async_hand_over(book: Scheduler, job: schedule.Job) -> bool:
     """The device is on: let its own timer end it."""
     if job.native != WANTED or job.id not in book.jobs or not supported(job.entity_ids):
@@ -87,7 +125,7 @@ async def async_hand_over(book: Scheduler, job: schedule.Job) -> bool:
         await _stop(book, job)
         return False
     for old in list(book.jobs.values()):  # one device, one timer: also when somebody else asked before
-        if old is not job and old.native == HELD and old.entity_ids == job.entity_ids:
+        if old is not job and old.native == HELD and _same_timer(old, job):
             book.forget(old)
     job.native = HELD
     book.arm(job)
@@ -184,9 +222,11 @@ async def _report(book: Scheduler, job: schedule.Job) -> None:
         await asyncio.sleep(1)
         waited += 1
     state = book.hass.states.get(BOILER_RUNNING if entity_id == BOILER else entity_id)
-    await book.report_end(job, state is not None and state.state == "off")
+    await book.report_end(job, state is not None and state.state == "off" and not _is_on(book, entity_id))
 
 
 def _is_on(book: Scheduler, entity_id: str) -> bool:
+    if entity_id in LIGHT_TIMERS:
+        return lamp_on(book.hass, entity_id)
     state = book.hass.states.get(BOILER_RUNNING if entity_id == BOILER else entity_id)
     return state is not None and state.state not in ("off", "unavailable", "unknown")

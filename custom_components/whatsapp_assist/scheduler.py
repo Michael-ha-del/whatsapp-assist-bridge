@@ -454,17 +454,22 @@ class Scheduler:
 
         def is_on(entity_id: str) -> bool | None:
             st = hass.states.get(entity_id)
+            if not want_on and entity_id in device_timer.NIGHT_LIGHT and device_timer.lamp_on(hass, entity_id):
+                return True  # fork: its night light is on, so the lamp is on
             return truth._is_on(entity_id.split(".", 1)[0], st.state if st else None)  # noqa: SLF001
 
         # Checked again now: a device that was removed, or is no longer exposed to Assist, is not touched.
         allowed = [e for e in entity_ids
                    if hass.states.get(e) is not None and async_should_expose(hass, "conversation", e)]
         before = {e: is_on(e) for e in entity_ids}
+        # fork: "turn off the hallway" also turns off the night light of the same lamp
+        night = [] if want_on else [n for e in allowed if (n := device_timer.NIGHT_LIGHT.get(e)) and n not in allowed
+                                    and (s := hass.states.get(n)) is not None and s.state == "on"]
         failed = False
         if allowed:
             try:
                 # as the person who asked: their Home Assistant permissions apply, and the logbook shows who did it
-                await hass.services.async_call("homeassistant", action, {"entity_id": allowed},
+                await hass.services.async_call("homeassistant", action, {"entity_id": allowed + night},
                                                blocking=True, context=Context(user_id=user_id))
             except Exception as err:  # noqa: BLE001
                 failed = True
@@ -643,7 +648,8 @@ async def _schedule(hass: HomeAssistant, context: Context | None, args: dict[str
     if device_timer.supported(entity_ids):
         for job in jobs:
             if job.closing or (action == "turn_off" and end is None and _clean(args.get("delay_minutes"))
-                               and truth._is_on(states[0].domain, states[0].state)):  # noqa: SLF001
+                               and (truth._is_on(states[0].domain, states[0].state)  # noqa: SLF001
+                                    or device_timer.lamp_on(hass, entity_ids[0]))):
                 job.native = device_timer.WANTED
     scheduler: Scheduler = rt.scheduler
     added = sum(1 for job in jobs if not any(old.same_target(job) for old in scheduler.jobs.values()))
